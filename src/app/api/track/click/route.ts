@@ -1,6 +1,8 @@
+import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sha256Hex, verifyTrackedLinkSignature } from '@/lib/campaign-security';
+import { detectClientInfo, extractGeoInfo } from '@/lib/campaign-tracking';
 import { isSafeHttpsUrl } from '@/lib/email/templates';
 
 export const runtime = 'nodejs';
@@ -26,24 +28,47 @@ export async function GET(request: Request) {
   try {
     const delivery = await prisma.campaignDelivery.findUnique({
       where: { trackingTokenHash: sha256Hex(token) },
-      select: { id: true, campaignId: true, status: true, firstClickedAt: true },
+      select: { id: true, campaignId: true, contactId: true, status: true, firstClickedAt: true, clickCount: true },
     });
     if (!delivery || !['SENT', 'BOUNCED', 'COMPLAINED'].includes(delivery.status)) return invalidRedirect();
     const now = new Date();
-    const first = await prisma.campaignDelivery.updateMany({
-      where: { id: delivery.id, firstClickedAt: null },
-      data: { firstClickedAt: now, lastClickedAt: now, clickCount: { increment: 1 } },
+    const clientInfo = detectClientInfo(request.headers.get('user-agent'));
+    const geo = extractGeoInfo(request.headers);
+    const isFirstClick = !delivery.firstClickedAt;
+
+    await prisma.campaignDelivery.update({
+      where: { id: delivery.id },
+      data: {
+        ...(isFirstClick ? { firstClickedAt: now } : {}),
+        lastClickedAt: now,
+        clickCount: { increment: 1 },
+      },
     });
-    if (first.count) {
-      await prisma.campaignEvent.createMany({
-        data: [{ campaignId: delivery.campaignId, deliveryId: delivery.id, type: 'CLICK', source: 'internal', url: targetUrl, occurredAt: now }],
-        skipDuplicates: true,
-      });
-    } else {
-      await prisma.campaignDelivery.update({
-        where: { id: delivery.id },
-        data: { lastClickedAt: now, clickCount: { increment: 1 } },
-      });
+    await prisma.campaignEvent.create({
+      data: {
+        campaignId: delivery.campaignId,
+        deliveryId: delivery.id,
+        type: 'CLICK',
+        source: 'internal',
+        url: targetUrl,
+        occurredAt: now,
+        metadata: {
+          blockId,
+          device: clientInfo.device,
+          emailClient: clientInfo.emailClient,
+          isMachineOpen: clientInfo.isMachineOpen,
+          country: geo.country,
+          city: geo.city,
+          clickNumber: delivery.clickCount + 1,
+        } as Prisma.InputJsonValue,
+      },
+    });
+    if (!clientInfo.isMachineOpen) {
+      await prisma.$executeRaw`
+        UPDATE "contacts"
+        SET "engagementScore" = LEAST("engagementScore" + ${isFirstClick ? 15 : 5}, 100), "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${delivery.contactId}
+      `;
     }
   } catch {
     // The validated destination is still safe to open if tracking storage is temporarily unavailable.

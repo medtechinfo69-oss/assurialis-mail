@@ -6,9 +6,21 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, AtSign, Check, ChevronRight, CircleHelp, FileUp, HeartHandshake, MailCheck, Plus, ShieldCheck, Sparkles, UsersRound } from 'lucide-react';
 import { formatDate } from '@/lib/utils';
 
-type Stats = { total: number; active: number; unsubscribed: number; bounced: number; complained: number; flagged: number; hotLeads: number; latestImport: null | { id: string; originalName: string; status: string; totalRows: number; processedRows: number; createdAt: string } };
+type Stats = {
+  total: number;
+  active: number;
+  unsubscribed: number;
+  bounced: number;
+  complained: number;
+  flagged: number;
+  hotLeads: number;
+  domainCount?: number;
+  verifiedDomainCount?: number;
+  campaignCount?: number;
+  latestImport: null | { id: string; originalName: string; status: string; totalRows: number; processedRows: number; createdAt: string };
+};
 
-const initialStats: Stats = { total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0, flagged: 0, hotLeads: 0, latestImport: null };
+const initialStats: Stats = { total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0, flagged: 0, hotLeads: 0, domainCount: 0, verifiedDomainCount: 0, campaignCount: 0, latestImport: null };
 
 export function DashboardClient() {
   const [stats, setStats] = useState<Stats>(initialStats);
@@ -17,11 +29,14 @@ export function DashboardClient() {
     fetch('/api/contacts/stats').then((res) => res.ok ? res.json() : Promise.reject()).then(setStats).catch(() => {}).finally(() => setLoading(false));
   }, []);
   const hasContacts = stats.total > 0;
+  const hasDomain = (stats.domainCount ?? 0) > 0;
+  const hasVerifiedDomain = (stats.verifiedDomainCount ?? 0) > 0;
+  const hasCampaign = (stats.campaignCount ?? 0) > 0;
   const checks = [
-    { label: 'Ajouter votre domaine', detail: 'Préparer votre identité d’envoi', href: '/domains', done: false, icon: AtSign },
-    { label: 'Vérifier vos DNS', detail: 'SPF, DKIM et DMARC', href: '/domains', done: false, icon: ShieldCheck },
+    { label: 'Ajouter votre domaine', detail: 'Préparer votre identité d’envoi', href: '/domains', done: hasDomain, icon: AtSign },
+    { label: 'Vérifier vos DNS', detail: 'SPF, DKIM et DMARC', href: '/domains', done: hasVerifiedDomain, icon: ShieldCheck },
     { label: 'Importer vos contacts', detail: 'Commencer avec votre première liste', href: '/contacts/import', done: hasContacts, icon: FileUp },
-    { label: 'Préparer une campagne', detail: 'Choisir un modèle et une audience consentie', href: '/campaigns', done: false, icon: MailCheck },
+    { label: 'Préparer une campagne', detail: 'Choisir un modèle et une audience consentie', href: '/campaigns', done: hasCampaign, icon: MailCheck },
   ];
   const completed = checks.filter((step) => step.done).length;
 
@@ -54,9 +69,12 @@ export function DashboardClient() {
         </div>
         <div className="side-stack">
           <div className="campaign-teaser card-surface">
-            <div className="teaser-top"><span className="teaser-icon"><MailCheck size={18} /></span><span className="badge-draft">Phase 4</span></div>
-            <h3>Des campagnes maîtrisées.</h3><p>Préparez une audience consentie, puis suivez la file et les signaux de délivrabilité.</p>
-            <Link href="/campaigns" className="text-link">Ouvrir les campagnes <ArrowUpRight size={15} /></Link>
+            <div className="teaser-top"><span className="teaser-icon"><MailCheck size={18} /></span><span className="badge-draft">Phase 5</span></div>
+            <h3>Vos résultats, en clair.</h3><p>Analysez vos taux d’ouverture, clics, CTOR, appareils, liens chauds et la chronologie de chaque contact.</p>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              <Link href="/analytics" className="text-link">Ouvrir les analyses <ArrowUpRight size={15} /></Link>
+              <Link href="/campaigns" className="text-link" style={{ opacity: 0.85 }}>Campagnes <ArrowUpRight size={15} /></Link>
+            </div>
             <div className="teaser-decoration"><span /><span /><span /></div>
           </div>
           <div className="latest-import card-surface">

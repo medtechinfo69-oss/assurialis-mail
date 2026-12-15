@@ -5,8 +5,14 @@ import { sha256Hex } from '@/lib/campaign-security';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] ?? char));
+}
+
 function pageResponse(title: string, message: string, status = 200) {
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${title} · Assurialis</title><style>body{margin:0;padding:24px;background:#f4f7fa;color:#17263c;font-family:Arial,sans-serif}.card{max-width:520px;margin:10vh auto;padding:32px;border:1px solid #e4ebf2;border-radius:16px;background:#fff;box-shadow:0 12px 35px #10254a0d}h1{margin:0 0 12px;color:#0b2a5b;font-size:23px}p{color:#66778d;line-height:1.65}a{color:#0b7f89}small{color:#8b98a8}</style></head><body><main class="card"><h1>${title}</h1><p>${message}</p><small>Assurialis · L’assurance en toute confiance</small></main></body></html>`;
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${safeTitle} · Assurialis</title><style>body{margin:0;padding:24px;background:#f4f7fa;color:#17263c;font-family:Arial,sans-serif}.card{max-width:520px;margin:10vh auto;padding:32px;border:1px solid #e4ebf2;border-radius:16px;background:#fff;box-shadow:0 12px 35px #10254a0d}h1{margin:0 0 12px;color:#0b2a5b;font-size:23px}p{color:#66778d;line-height:1.65}a{color:#0b7f89}small{color:#8b98a8}</style></head><body><main class="card"><h1>${safeTitle}</h1><p>${safeMessage}</p><small>Assurialis · L’assurance en toute confiance</small></main></body></html>`;
   return new NextResponse(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
 }
 

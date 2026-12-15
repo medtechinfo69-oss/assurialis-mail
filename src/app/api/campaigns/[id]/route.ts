@@ -21,23 +21,31 @@ export async function GET(_request: Request, { params }: RouteContext) {
     },
   });
   if (!campaign) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
-  const [deliveryStats, recentEvents] = await Promise.all([
+  const [deliveryStats, eventStats, recentEvents] = await Promise.all([
     prisma.campaignDelivery.groupBy({
       by: ['status'],
       where: { campaignId: id },
       _count: { _all: true },
       _sum: { openCount: true, clickCount: true },
     }),
+    prisma.campaignDelivery.aggregate({
+      where: { campaignId: id },
+      _sum: { openCount: true, clickCount: true },
+    }),
     prisma.campaignEvent.findMany({
       where: { campaignId: id },
       orderBy: { occurredAt: 'desc' },
       take: 25,
-      select: { type: true, source: true, url: true, occurredAt: true },
+      select: { type: true, source: true, url: true, metadata: true, occurredAt: true },
     }),
   ]);
+  const deliveryStatuses = Object.fromEntries(deliveryStats.map((row) => [row.status, row._count._all]));
   return NextResponse.json({
     campaign: {
       ...campaign,
+      opens: eventStats._sum.openCount ?? 0,
+      clicks: eventStats._sum.clickCount ?? 0,
+      deliveryStatuses,
       deliveryStats: Object.fromEntries(deliveryStats.map((row) => [row.status, {
         count: row._count._all, opens: row._sum.openCount ?? 0, clicks: row._sum.clickCount ?? 0,
       }])),

@@ -1,5 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sha256Hex } from '@/lib/campaign-security';
+import { detectClientInfo, extractGeoInfo } from '@/lib/campaign-tracking';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,24 +33,50 @@ export async function GET(request: Request) {
     const tokenHash = sha256Hex(token);
     const delivery = await prisma.campaignDelivery.findUnique({
       where: { trackingTokenHash: tokenHash },
-      select: { id: true, campaignId: true, status: true, firstOpenedAt: true },
+      select: { id: true, campaignId: true, contactId: true, status: true, firstOpenedAt: true, lastOpenedAt: true, openCount: true },
     });
     if (!delivery || !['SENT', 'BOUNCED', 'COMPLAINED'].includes(delivery.status)) return pixelResponse();
     const now = new Date();
-    const first = await prisma.campaignDelivery.updateMany({
-      where: { id: delivery.id, firstOpenedAt: null },
-      data: { firstOpenedAt: now, lastOpenedAt: now, openCount: { increment: 1 } },
+    // Avoid double-counting instant duplicate pixel fetches within 2 seconds.
+    if (delivery.lastOpenedAt && now.getTime() - delivery.lastOpenedAt.getTime() < 2_000) {
+      return pixelResponse();
+    }
+    const clientInfo = detectClientInfo(request.headers.get('user-agent'));
+    const geo = extractGeoInfo(request.headers);
+    const isFirstOpen = !delivery.firstOpenedAt;
+
+    await prisma.campaignDelivery.update({
+      where: { id: delivery.id },
+      data: {
+        ...(isFirstOpen ? { firstOpenedAt: now } : {}),
+        lastOpenedAt: now,
+        openCount: { increment: 1 },
+      },
     });
-    if (first.count) {
-      await prisma.campaignEvent.createMany({
-        data: [{ campaignId: delivery.campaignId, deliveryId: delivery.id, type: 'OPEN', source: 'internal', occurredAt: now }],
-        skipDuplicates: true,
-      });
-    } else {
-      await prisma.campaignDelivery.update({
-        where: { id: delivery.id },
-        data: { lastOpenedAt: now, openCount: { increment: 1 } },
-      });
+    await prisma.campaignEvent.create({
+      data: {
+        campaignId: delivery.campaignId,
+        deliveryId: delivery.id,
+        type: 'OPEN',
+        source: 'internal',
+        occurredAt: now,
+        metadata: {
+          device: clientInfo.device,
+          emailClient: clientInfo.emailClient,
+          isMachineOpen: clientInfo.isMachineOpen,
+          country: geo.country,
+          city: geo.city,
+          openNumber: delivery.openCount + 1,
+        } as Prisma.InputJsonValue,
+      },
+    });
+    // Reward genuine human opens on the contact engagement score (capped at 100).
+    if (!clientInfo.isMachineOpen && isFirstOpen) {
+      await prisma.$executeRaw`
+        UPDATE "contacts"
+        SET "engagementScore" = LEAST("engagementScore" + 5, 100), "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${delivery.contactId}
+      `;
     }
   } catch {
     // Tracking is best-effort; a reporting issue must never break the recipient's email client.

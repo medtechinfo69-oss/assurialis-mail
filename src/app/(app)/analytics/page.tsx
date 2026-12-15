@@ -1,5 +1,17 @@
-import { BarChart3 } from 'lucide-react';
-import { FeatureComingSoon } from '@/components/layout/feature-coming-soon';
+import { Suspense } from 'react';
+import { LoaderCircle } from 'lucide-react';
+import { AnalyticsWorkspace } from '@/components/analytics/analytics-workspace';
+
 export default function AnalyticsPage() {
-  return <FeatureComingSoon icon={BarChart3} eyebrow="PHASE 5" title="Vos résultats, en un coup d’œil." description="Les statistiques de délivrabilité, d’ouvertures et de clics seront ajoutées une fois l’envoi et le tracking en place." />;
+  return (
+    <Suspense
+      fallback={
+        <div className="campaign-loading">
+          <LoaderCircle size={18} className="campaign-spin" /> Chargement des analyses…
+        </div>
+      }
+    >
+      <AnalyticsWorkspace />
+    </Suspense>
+  );
 }

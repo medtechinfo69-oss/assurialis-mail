@@ -42,8 +42,7 @@ export async function dispatchCampaignJob(jobId: string) {
     retries: 5,
     ...(job.runAt.getTime() > now.getTime() + 1_000 ? { notBefore: Math.ceil(job.runAt.getTime() / 1000) } : {}),
     deduplicationId: `campaign-job-${job.id}-dispatch-${job.dispatchAttempt}`,
-    flowControlKey: `campaign_${job.campaignId}`,
-    parallelism: 1,
+    flowControl: { key: `campaign_${job.campaignId}`, parallelism: 1 },
   });
   await prisma.campaignJob.updateMany({
     where: { id: job.id, status: 'PENDING', dispatchAttempt: job.dispatchAttempt, dispatchedAt: null },

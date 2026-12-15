@@ -487,24 +487,34 @@ async function sendCampaignBatch(job: CampaignJob) {
 
 async function recoverStaleDeliveries(campaignId?: string) {
   const cutoff = new Date(Date.now() - JOB_LEASE_MS);
+  const failureMessage = 'Le worker s’est interrompu pendant l’envoi ; résultat SMTP incertain. Aucun renvoi automatique.';
   const stale = await prisma.campaignDelivery.findMany({
     where: { status: 'SENDING', lockedAt: { lt: cutoff }, ...(campaignId ? { campaignId } : {}) },
-    select: { campaignId: true },
-    distinct: ['campaignId'],
+    select: { id: true, campaignId: true },
   });
   let recovered = 0;
-  for (const group of stale) {
-    const changed = await prisma.campaignDelivery.updateMany({
-      where: { campaignId: group.campaignId, status: 'SENDING', lockedAt: { lt: cutoff } },
-      data: {
-        status: 'FAILED', lockedAt: null,
-        failureMessage: 'Le worker s’est interrompu pendant l’envoi ; résultat SMTP incertain. Aucun renvoi automatique.',
-      },
+  const now = new Date();
+  for (const row of stale) {
+    const changed = await prisma.$transaction(async (tx) => {
+      const updated = await tx.campaignDelivery.updateMany({
+        where: { id: row.id, status: 'SENDING', lockedAt: { lt: cutoff } },
+        data: { status: 'FAILED', lockedAt: null, failureMessage },
+      });
+      if (!updated.count) return false;
+      await tx.campaign.update({ where: { id: row.campaignId }, data: { failedCount: { increment: 1 } } });
+      await tx.campaignEvent.create({
+        data: {
+          campaignId: row.campaignId,
+          deliveryId: row.id,
+          type: 'FAILED',
+          source: 'recovery',
+          metadata: { message: failureMessage },
+          occurredAt: now,
+        },
+      });
+      return true;
     });
-    if (changed.count) {
-      await prisma.campaign.update({ where: { id: group.campaignId }, data: { failedCount: { increment: changed.count } } });
-      recovered += changed.count;
-    }
+    if (changed) recovered += 1;
   }
   return recovered;
 }

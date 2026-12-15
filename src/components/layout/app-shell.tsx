@@ -7,17 +7,17 @@ import { signOut } from 'next-auth/react';
 import { useState } from 'react';
 import {
   BarChart3, ChevronDown, CircleHelp, ContactRound, FileText, LayoutDashboard,
-  LogOut, Menu, Settings2, ShieldCheck, X, Zap,
+  LogOut, Menu, Send, Settings2, ShieldCheck, X, Zap,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
 
 const navigation = [
   { label: 'Tableau de bord', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Contacts', href: '/contacts', icon: ContactRound },
-  { label: 'Campagnes', href: '/campaigns', icon: FileText },
+  { label: 'Campagnes', href: '/campaigns', icon: Send },
   { label: 'Modèles', href: '/templates', icon: FileText },
   { label: 'Automatisations', href: '/automations', icon: Zap, badge: 'Bientôt' },
-  { label: 'Analyses', href: '/analytics', icon: BarChart3, badge: 'Bientôt' },
+  { label: 'Analyses', href: '/analytics', icon: BarChart3 },
   { label: 'Domaines & expéditeurs', href: '/domains', icon: ShieldCheck },
 ];
 
