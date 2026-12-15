@@ -1,0 +1,36 @@
+import { z } from 'zod';
+import { findUnsupportedPersonalizationTokens } from '@/lib/email/templates';
+import { emailTemplateBlockSchema } from '@/lib/email/template-validation';
+import { campaignAudienceSchema } from '@/lib/campaign-audience';
+
+function personalizedText(max: number) {
+  return z.string().trim().max(max).superRefine((value, context) => {
+    if (/[\u0000-\u001f\u007f]/.test(value)) {
+      context.addIssue({ code: 'custom', message: 'Les caractères de contrôle ne sont pas autorisés dans l’objet ou le pré-en-tête.' });
+    }
+    for (const token of findUnsupportedPersonalizationTokens(value)) {
+      context.addIssue({ code: 'custom', message: `Variable de personnalisation inconnue : {{${token}}}.` });
+    }
+  });
+}
+
+export const campaignDraftSchema = z.object({
+  name: z.string().trim().min(2).max(160),
+  subject: personalizedText(255).min(1),
+  preheader: personalizedText(255).default(''),
+  senderId: z.string().trim().min(1).max(128).nullable().optional(),
+  templateId: z.string().trim().max(128).nullable().optional(),
+  templateName: z.string().trim().max(120).nullable().optional(),
+  audience: campaignAudienceSchema,
+  blocks: z.array(emailTemplateBlockSchema).min(1).max(40),
+}).superRefine((campaign, context) => {
+  const ids = campaign.blocks.map((block) => block.id);
+  if (new Set(ids).size !== ids.length) {
+    context.addIssue({ code: 'custom', path: ['blocks'], message: 'Chaque bloc doit avoir un identifiant unique.' });
+  }
+  if (!campaign.blocks.some((block) => block.type !== 'divider')) {
+    context.addIssue({ code: 'custom', path: ['blocks'], message: 'Ajoutez au moins un bloc de contenu.' });
+  }
+});
+
+export type CampaignDraftInput = z.infer<typeof campaignDraftSchema>;

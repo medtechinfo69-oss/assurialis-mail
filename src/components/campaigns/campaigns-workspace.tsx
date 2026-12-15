@@ -1,0 +1,526 @@
+'use client';
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown, ArrowLeft, ArrowUp, BarChart3, CalendarClock, Check, ChevronDown, CircleAlert,
+  CircleCheck, Clock3, Eye, FileText, LoaderCircle, Mail, Pause, Pencil, Play, Plus,
+  RefreshCw, Save, Search, Send, ShieldCheck, Trash2, Users, X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { BUILT_IN_TEMPLATES, PERSONALIZATION_FIELDS, SAMPLE_CONTACT, personalizePlainText, type EmailTemplate, type EmailTemplateBlock, type TemplateContact } from '@/lib/email/templates';
+import { renderCampaignPreviewHtml } from '@/lib/email/campaign-render';
+import type { CampaignAudience } from '@/lib/campaign-audience';
+import type { CampaignReadinessCheck } from '@/lib/campaign-readiness';
+
+type SenderOption = {
+  id: string;
+  email: string;
+  displayName: string;
+  status: string;
+  emailVerifiedAt: string | null;
+  replyTo: string | null;
+  domain: { id: string; domain: string; status: string; lastCheckedAt: string | null };
+  ready: boolean;
+};
+
+type CampaignSummary = {
+  id: string;
+  name: string;
+  subject: string | null;
+  preheader: string | null;
+  templateId: string | null;
+  templateName: string | null;
+  audience: unknown;
+  sender: { id: string; displayName: string; email: string; status: string } | null;
+  status: string;
+  scheduledAt: string | null;
+  snapshotAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  skippedCount: number;
+  opens: number;
+  clicks: number;
+  deliveryStatuses: Record<string, number>;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type CampaignDraft = {
+  name: string;
+  subject: string;
+  preheader: string;
+  senderId: string;
+  templateId: string;
+  templateName: string;
+  audience: CampaignAudience;
+  blocks: EmailTemplateBlock[];
+};
+
+type WorkspaceData = {
+  campaigns: CampaignSummary[];
+  senders: SenderOption[];
+  templates: EmailTemplate[];
+  lists: { id: string; name: string; memberCount: number }[];
+  segments: { id: string; name: string }[];
+  readiness: { provider: string; ready: boolean; checks: CampaignReadinessCheck[] };
+  warmup: { enabled: boolean; startedAt: string | null; hourlyLimit: number } | null;
+};
+
+type CampaignDetail = CampaignSummary & {
+  content: unknown;
+  jobs: { id: string; kind: string; status: string; runAt: string; lastError: string | null; completedAt: string | null }[];
+  deliveryStats: Record<string, { count: number; opens: number; clicks: number }>;
+  events: { type: string; source: string; url: string | null; occurredAt: string }[];
+};
+
+type View = 'library' | 'editor' | 'detail';
+
+const newBlockId = () => globalThis.crypto?.randomUUID?.() ?? `block-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+function statusLabel(status: string) {
+  const labels: Record<string, string> = {
+    DRAFT: 'Brouillon', SCHEDULED: 'Programmé', SENDING: 'En cours', PAUSED: 'En pause',
+    COMPLETED: 'Terminé', CANCELLED: 'Annulé', FAILED: 'Échec',
+  };
+  return labels[status] ?? status;
+}
+
+function statusTone(status: string) {
+  if (status === 'SENDING') return 'active';
+  if (status === 'SCHEDULED') return 'scheduled';
+  if (status === 'COMPLETED') return 'complete';
+  if (status === 'FAILED' || status === 'CANCELLED') return 'danger';
+  if (status === 'PAUSED') return 'paused';
+  return 'draft';
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+function blockName(block: EmailTemplateBlock['type']) {
+  if (block === 'heading') return 'Titre';
+  if (block === 'paragraph') return 'Texte';
+  if (block === 'button') return 'Bouton';
+  return 'Séparateur';
+}
+
+function dateTimeLocalInOneHour() {
+  const date = new Date(Date.now() + 60 * 60 * 1000);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
+function normalizeAudience(value: unknown): CampaignAudience {
+  if (value && typeof value === 'object' && 'type' in value) {
+    const item = value as { type?: unknown; listId?: unknown; segmentId?: unknown };
+    if (item.type === 'list' && typeof item.listId === 'string') return { type: 'list', listId: item.listId };
+    if (item.type === 'segment' && typeof item.segmentId === 'string') return { type: 'segment', segmentId: item.segmentId };
+  }
+  return { type: 'all' };
+}
+
+export function CampaignsWorkspace() {
+  const [data, setData] = useState<WorkspaceData | null>(null);
+  const [view, setView] = useState<View>('library');
+  const [draft, setDraft] = useState<CampaignDraft | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<CampaignDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [storageError, setStorageError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [estimating, setEstimating] = useState(false);
+  const [eligibleCount, setEligibleCount] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
+  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [scheduleMode, setScheduleMode] = useState<'now' | 'later'>('now');
+  const [scheduledLocal, setScheduledLocal] = useState(dateTimeLocalInOneHour());
+  const [confirmed, setConfirmed] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [sampleContact, setSampleContact] = useState<TemplateContact>(SAMPLE_CONTACT);
+  const [previewMobile, setPreviewMobile] = useState(false);
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setStorageError('');
+    try {
+      const response = await fetch('/api/campaigns', { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de charger les campagnes.');
+      setData(payload as WorkspaceData);
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Impossible de charger les campagnes.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
+
+  const templates = useMemo(() => data?.templates?.length ? data.templates : BUILT_IN_TEMPLATES, [data]);
+  const selectedSender = data?.senders.find((sender) => sender.id === draft?.senderId) ?? null;
+  const globalChecks = (data?.readiness.checks ?? []).filter((check) => check.key !== 'sender' && check.key !== 'domain' && check.key !== 'from');
+  const canSend = globalChecks.filter((check) => check.required).every((check) => check.ready) && Boolean(selectedSender?.ready);
+  const filteredCampaigns = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase('fr');
+    return (data?.campaigns ?? []).filter((campaign) => {
+      const matchesStatus = filterStatus === 'ALL' || campaign.status === filterStatus;
+      const matchesQuery = !needle || [campaign.name, campaign.subject ?? '', campaign.templateName ?? '', campaign.sender?.email ?? '']
+        .some((value) => value.toLocaleLowerCase('fr').includes(needle));
+      return matchesStatus && matchesQuery;
+    });
+  }, [data, query, filterStatus]);
+
+  const getAudienceCount = useCallback(async (audience: CampaignAudience) => {
+    setEstimating(true);
+    try {
+      const response = await fetch('/api/campaigns/estimate', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audience }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Estimation impossible.');
+      setEligibleCount(Number(payload.eligibleCount) || 0);
+    } catch (error) {
+      setEligibleCount(null);
+      toast.error(error instanceof Error ? error.message : 'Estimation impossible.');
+    } finally {
+      setEstimating(false);
+    }
+  }, []);
+
+  const draftAudience = draft?.audience;
+  useEffect(() => {
+    if (view !== 'editor' || !draftAudience) return;
+    const timer = window.setTimeout(() => { void getAudienceCount(draftAudience); }, 300);
+    return () => window.clearTimeout(timer);
+  }, [view, draftAudience, getAudienceCount]);
+
+  function startNew() {
+    const template = templates[0] ?? BUILT_IN_TEMPLATES[0]!;
+    setDraft({
+      name: `Nouvelle campagne · ${template.name}`,
+      subject: template.subject,
+      preheader: template.preheader,
+      senderId: '',
+      templateId: template.id,
+      templateName: template.name,
+      audience: { type: 'all' },
+      blocks: template.blocks.map((block) => ({ ...block })) as EmailTemplateBlock[],
+    });
+    setEditingId(null);
+    setEligibleCount(null);
+    setView('editor');
+  }
+
+  async function openCampaign(campaign: CampaignSummary, mode: 'edit' | 'detail') {
+    if (mode === 'edit' && campaign.status === 'DRAFT') {
+      setLoadingDetail(true);
+      try {
+        const response = await fetch(`/api/campaigns/${campaign.id}`, { cache: 'no-store' });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible d’ouvrir le brouillon.');
+        const item = payload.campaign as CampaignDetail;
+        const blocks = Array.isArray(item.content) ? item.content as EmailTemplateBlock[] : [];
+        setDraft({
+          name: item.name,
+          subject: item.subject ?? '',
+          preheader: item.preheader ?? '',
+          senderId: (item as CampaignDetail & { senderId?: string | null }).senderId ?? '',
+          templateId: item.templateId ?? '',
+          templateName: item.templateName ?? '',
+          audience: normalizeAudience(item.audience),
+          blocks,
+        });
+        setEditingId(item.id);
+        setEligibleCount(item.totalRecipients || null);
+        setView('editor');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Impossible d’ouvrir le brouillon.');
+      } finally {
+        setLoadingDetail(false);
+      }
+      return;
+    }
+    setLoadingDetail(true);
+    try {
+      const response = await fetch(`/api/campaigns/${campaign.id}`, { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de charger le suivi.');
+      setDetail(payload.campaign as CampaignDetail);
+      setView('detail');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible de charger le suivi.');
+    } finally {
+      setLoadingDetail(false);
+    }
+  }
+
+  function selectTemplate(templateId: string) {
+    if (!draft) return;
+    const template = templates.find((item) => item.id === templateId);
+    if (!template) {
+      setDraft((current) => current ? { ...current, templateId: '', templateName: '' } : current);
+      return;
+    }
+    setDraft((current) => current ? {
+      ...current,
+      templateId: template.id,
+      templateName: template.name,
+      subject: template.subject,
+      preheader: template.preheader,
+      blocks: template.blocks.map((block) => ({ ...block })) as EmailTemplateBlock[],
+    } : current);
+  }
+
+  function updateDraft<K extends keyof CampaignDraft>(key: K, value: CampaignDraft[K]) {
+    setDraft((current) => current ? { ...current, [key]: value } : current);
+  }
+
+  function updateBlock(index: number, patch: Partial<EmailTemplateBlock>) {
+    setDraft((current) => current ? {
+      ...current,
+      blocks: current.blocks.map((block, blockIndex) => blockIndex === index ? { ...block, ...patch } as EmailTemplateBlock : block),
+    } : current);
+  }
+
+  function moveBlock(index: number, direction: -1 | 1) {
+    setDraft((current) => {
+      if (!current) return current;
+      const target = index + direction;
+      if (target < 0 || target >= current.blocks.length) return current;
+      const blocks = [...current.blocks];
+      [blocks[index], blocks[target]] = [blocks[target]!, blocks[index]!];
+      return { ...current, blocks };
+    });
+  }
+
+  function addBlock(type: EmailTemplateBlock['type']) {
+    const block: EmailTemplateBlock = type === 'heading'
+      ? { id: newBlockId(), type, text: 'Votre titre' }
+      : type === 'paragraph'
+        ? { id: newBlockId(), type, text: 'Votre message' }
+        : type === 'button'
+          ? { id: newBlockId(), type, text: 'En savoir plus', url: '' }
+          : { id: newBlockId(), type };
+    setDraft((current) => current ? { ...current, blocks: [...current.blocks, block] } : current);
+  }
+
+  function removeBlock(index: number) {
+    setDraft((current) => current ? { ...current, blocks: current.blocks.filter((_, blockIndex) => blockIndex !== index) } : current);
+  }
+
+  async function saveDraft(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    if (!draft || saving) return null;
+    setSaving(true);
+    try {
+      const body = {
+        ...draft,
+        senderId: draft.senderId || null,
+        templateId: draft.templateId || null,
+        templateName: draft.templateName || null,
+      };
+      const response = await fetch(editingId ? `/api/campaigns/${editingId}` : '/api/campaigns', {
+        method: editingId ? 'PATCH' : 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible d’enregistrer le brouillon.');
+      const saved = payload.campaign as { id: string };
+      setEditingId(saved.id);
+      await loadWorkspace();
+      toast.success('Brouillon enregistré.');
+      return saved.id;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible d’enregistrer le brouillon.');
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function launchCampaign() {
+    if (!draft || !canSend || eligibleCount === null || eligibleCount < 1) return;
+    setSaving(true);
+    try {
+      const savedId = await saveDraft();
+      if (!savedId) return;
+      const scheduledAt = scheduleMode === 'later' ? new Date(scheduledLocal).toISOString() : undefined;
+      const response = await fetch(`/api/campaigns/${savedId}/launch`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(scheduledAt ? { scheduledAt } : {}),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok && response.status !== 202) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de programmer la campagne.');
+      setLaunchOpen(false);
+      setConfirmed(false);
+      setView('library');
+      await loadWorkspace();
+      if (payload.queued === false) toast.warning(typeof payload.message === 'string' ? payload.message : 'Campagne enregistrée, publication en attente.');
+      else toast.success(scheduleMode === 'now' ? 'Campagne mise en file d’envoi.' : 'Campagne programmée.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Impossible de lancer la campagne.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runAction(campaignId: string, action: 'pause' | 'resume' | 'cancel') {
+    if (action === 'cancel' && !window.confirm('Annuler cette campagne ? Les messages déjà transmis au serveur SMTP ne peuvent pas être rappelés.')) return;
+    setActionBusy(true);
+    try {
+      const response = await fetch(`/api/campaigns/${campaignId}/actions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok && response.status !== 202) throw new Error(typeof payload.error === 'string' ? payload.error : 'Action impossible.');
+      await loadWorkspace();
+      if (view === 'detail') await openCampaign((data?.campaigns ?? []).find((item) => item.id === campaignId) ?? ({ id: campaignId } as CampaignSummary), 'detail');
+      toast.success(action === 'pause' ? 'Campagne mise en pause.' : action === 'resume' ? 'Reprise demandée.' : 'Campagne annulée.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Action impossible.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function deleteDraft(campaign: CampaignSummary) {
+    if (!window.confirm(`Supprimer le brouillon « ${campaign.name} » ?`)) return;
+    try {
+      const response = await fetch(`/api/campaigns/${campaign.id}`, { method: 'DELETE' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Suppression impossible.');
+      await loadWorkspace();
+      toast.success('Brouillon supprimé.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible.');
+    }
+  }
+
+  if (view === 'editor' && draft) {
+    const previewContent = { subject: draft.subject || 'Objet de votre e-mail', preheader: draft.preheader, blocks: draft.blocks };
+    const campaignPreview = renderCampaignPreviewHtml(previewContent, sampleContact);
+    return (
+      <div className="page-wrap campaigns-page campaign-editor-page">
+        <div className="campaign-editor-topbar">
+          <button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button>
+          <div><span className="eyebrow text-teal">PHASE 4 · CRÉATION</span><h1>{editingId ? 'Modifier le brouillon' : 'Créer une campagne'}</h1></div>
+          <button type="button" className="button-primary button-small" onClick={() => void saveDraft()} disabled={saving}><Save size={14} /> {saving ? 'Enregistrement…' : 'Enregistrer'}</button>
+        </div>
+        <form className="campaign-editor-grid" onSubmit={(event) => void saveDraft(event)}>
+          <div className="campaign-editor-controls">
+            <section className="campaign-form-card card-surface">
+              <div className="campaign-section-title"><div><span className="eyebrow text-teal">01 · MESSAGE</span><h2>Contenu de la campagne</h2></div><Mail size={18} /></div>
+              <div className="campaign-form-grid">
+                <div className="form-field campaign-field-wide"><label htmlFor="campaign-name">Nom interne</label><input id="campaign-name" required maxLength={160} value={draft.name} onChange={(event) => updateDraft('name', event.target.value)} placeholder="Ex. Information clients — décembre" /></div>
+                <div className="form-field campaign-field-wide"><label htmlFor="campaign-template">Partir d’un modèle</label><div className="campaign-select-wrap"><select id="campaign-template" value={draft.templateId} onChange={(event) => selectTemplate(event.target.value)}><option value="">Contenu personnalisé</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.name} · {template.category}</option>)}</select><ChevronDown size={14} /></div></div>
+                <div className="form-field campaign-field-wide"><label htmlFor="campaign-subject">Objet de l’e-mail</label><input id="campaign-subject" required maxLength={255} value={draft.subject} onChange={(event) => updateDraft('subject', event.target.value)} /></div>
+                <div className="form-field campaign-field-wide"><label htmlFor="campaign-preheader">Pré-en-tête</label><input id="campaign-preheader" maxLength={255} value={draft.preheader} onChange={(event) => updateDraft('preheader', event.target.value)} placeholder="Courte phrase affichée après l’objet" /></div>
+                <div className="form-field campaign-field-wide"><label htmlFor="campaign-sender">Identité expéditeur</label><div className="campaign-select-wrap"><select id="campaign-sender" value={draft.senderId} onChange={(event) => updateDraft('senderId', event.target.value)}><option value="">Choisir une identité</option>{(data?.senders ?? []).map((sender) => <option key={sender.id} value={sender.id}>{sender.displayName} · {sender.email}{sender.ready ? '' : ' · à vérifier'}</option>)}</select><ChevronDown size={14} /></div>{selectedSender && <small className={selectedSender.ready ? 'campaign-field-help campaign-field-ok' : 'campaign-field-help'}>{selectedSender.ready ? `Expéditeur et domaine ${selectedSender.domain.domain} vérifiés.` : `Expéditeur ${selectedSender.status === 'VERIFIED' ? 'confirmé' : 'non confirmé'} · vérification SMTP du domaine requise.`}</small>}</div>
+              </div>
+            </section>
+
+            <section className="campaign-form-card card-surface">
+              <div className="campaign-section-title"><div><span className="eyebrow text-teal">02 · AUDIENCE</span><h2>Destinataires éligibles</h2><p>Seuls les contacts actifs avec consentement enregistré sont retenus.</p></div><Users size={18} /></div>
+              <div className="campaign-audience-grid">
+                <div className="form-field"><label htmlFor="campaign-audience">Audience</label><div className="campaign-select-wrap"><select id="campaign-audience" value={draft.audience.type} onChange={(event) => updateDraft('audience', event.target.value === 'list' ? { type: 'list', listId: data?.lists[0]?.id ?? '' } : event.target.value === 'segment' ? { type: 'segment', segmentId: data?.segments[0]?.id ?? '' } : { type: 'all' })}><option value="all">Tous les contacts éligibles</option><option value="list" disabled={!data?.lists.length}>Liste de contacts</option><option value="segment" disabled={!data?.segments.length}>Segment enregistré</option></select><ChevronDown size={14} /></div></div>
+                {draft.audience.type === 'list' && <div className="form-field"><label htmlFor="campaign-list">Liste</label><div className="campaign-select-wrap"><select id="campaign-list" value={draft.audience.listId} onChange={(event) => updateDraft('audience', { type: 'list', listId: event.target.value })}>{(data?.lists ?? []).map((list) => <option key={list.id} value={list.id}>{list.name} · {list.memberCount} au total</option>)}</select><ChevronDown size={14} /></div></div>}
+                {draft.audience.type === 'segment' && <div className="form-field"><label htmlFor="campaign-segment">Segment</label><div className="campaign-select-wrap"><select id="campaign-segment" value={draft.audience.segmentId} onChange={(event) => updateDraft('audience', { type: 'segment', segmentId: event.target.value })}>{(data?.segments ?? []).map((segment) => <option key={segment.id} value={segment.id}>{segment.name}</option>)}</select><ChevronDown size={14} /></div></div>}
+              </div>
+              <div className="campaign-audience-estimate"><span className="campaign-estimate-icon"><Users size={16} /></span><div><strong>{estimating ? 'Calcul des contacts…' : eligibleCount === null ? 'Estimation en attente' : eligibleCount.toLocaleString('fr-FR')}</strong><small>contacts actuellement éligibles</small></div><button type="button" className="campaign-icon-button" onClick={() => void getAudienceCount(draft.audience)} aria-label="Recalculer l’audience"><RefreshCw size={14} /></button></div>
+              <p className="campaign-consent-note"><ShieldCheck size={14} /> Les contacts désinscrits, en rebond/plainte, les adresses de rôle et les fiches sans source/date de consentement sont exclus. Le statut est revérifié juste avant chaque envoi.</p>
+            </section>
+
+            <section className="campaign-form-card card-surface">
+              <div className="campaign-section-title"><div><span className="eyebrow text-teal">03 · CORPS</span><h2>Blocs du message</h2><p>HTML arbitraire interdit ; les liens de bouton doivent être HTTPS.</p></div><FileText size={18} /></div>
+              <div className="campaign-block-list">
+                {draft.blocks.map((block, index) => <article className="campaign-block-card" key={block.id}>
+                  <div className="campaign-block-head"><span className="campaign-block-index">{String(index + 1).padStart(2, '0')}</span><strong>{blockName(block.type)}</strong><div className="campaign-block-actions"><button type="button" disabled={index === 0} onClick={() => moveBlock(index, -1)} title="Monter" aria-label="Monter le bloc"><ArrowUp size={13} /></button><button type="button" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} title="Descendre" aria-label="Descendre le bloc"><ArrowDown size={13} /></button><button type="button" onClick={() => removeBlock(index)} title="Supprimer" aria-label="Supprimer le bloc"><Trash2 size={13} /></button></div></div>
+                  {block.type === 'heading' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Titre</label><textarea id={`campaign-block-${block.id}`} rows={2} maxLength={600} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
+                  {block.type === 'paragraph' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Texte</label><textarea id={`campaign-block-${block.id}`} rows={4} maxLength={3000} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
+                  {block.type === 'button' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-button-text-${block.id}`}>Libellé</label><input id={`campaign-button-text-${block.id}`} maxLength={120} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-button-url-${block.id}`}>Lien HTTPS · facultatif</label><input id={`campaign-button-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div></div>}
+                  {block.type === 'divider' && <p className="campaign-divider-hint">Séparateur discret entre deux sections.</p>}
+                </article>)}
+              </div>
+              <div className="campaign-add-blocks"><span>Ajouter :</span><button type="button" onClick={() => addBlock('heading')}><Plus size={12} /> Titre</button><button type="button" onClick={() => addBlock('paragraph')}><Plus size={12} /> Texte</button><button type="button" onClick={() => addBlock('button')}><Plus size={12} /> Bouton</button><button type="button" onClick={() => addBlock('divider')}><Plus size={12} /> Séparateur</button></div>
+              <div className="campaign-variables"><strong>Variables de personnalisation</strong><span>{PERSONALIZATION_FIELDS.map((field) => <code key={field.key}>{`{{${field.key}}}`}</code>)} · les données sont échappées avant insertion dans le message.</span></div>
+            </section>
+            <div className="campaign-editor-actions"><button type="button" className="button-secondary" onClick={() => setView('library')}>Annuler</button><button type="button" className="button-secondary" onClick={() => void saveDraft()} disabled={saving}><Save size={14} /> Enregistrer le brouillon</button><button type="button" className="button-primary" onClick={() => { setLaunchOpen(true); setConfirmed(false); }} disabled={!canSend || eligibleCount === null || eligibleCount < 1}><Send size={14} /> Programmer / envoyer</button></div>
+          </div>
+
+          <aside className="campaign-preview-column">
+            <section className="campaign-preview-panel card-surface">
+              <div className="campaign-section-title"><div><span className="eyebrow text-teal">APERÇU</span><h2>Rendu du message</h2></div><Eye size={18} /></div>
+              <div className="campaign-preview-inbox"><small>Objet</small><strong>{personalizePlainText(draft.subject || 'Objet de votre e-mail', sampleContact)}</strong><span>{personalizePlainText(draft.preheader || 'Pré-en-tête', sampleContact)}</span></div>
+              <div className="campaign-preview-controls"><span>Données fictives</span><div><button type="button" className={!previewMobile ? 'active' : ''} onClick={() => setPreviewMobile(false)} aria-label="Aperçu bureau"><span>▭</span></button><button type="button" className={previewMobile ? 'active' : ''} onClick={() => setPreviewMobile(true)} aria-label="Aperçu mobile"><span>▯</span></button></div></div>
+              <div className="campaign-sample-fields">{PERSONALIZATION_FIELDS.map((field) => <label key={field.key}><span>{field.label}</span><input value={sampleContact[field.key]} onChange={(event) => setSampleContact((current) => ({ ...current, [field.key]: event.target.value }))} /></label>)}</div>
+              <div className={`campaign-preview-frame ${previewMobile ? 'campaign-preview-mobile' : ''}`}><iframe title="Aperçu de campagne" sandbox="" srcDoc={campaignPreview} /></div>
+              <div className="campaign-preview-footnote"><Check size={13} /> Aperçu isolé. Le pixel, le lien de désinscription et les liens suivis sont ajoutés lors de l’envoi.</div>
+            </section>
+          </aside>
+        </form>
+
+        {launchOpen && <div className="campaign-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setLaunchOpen(false); }}>
+          <section className="campaign-launch-modal card-surface" role="dialog" aria-modal="true" aria-labelledby="campaign-launch-title">
+            <button type="button" className="campaign-modal-close" onClick={() => setLaunchOpen(false)} aria-label="Fermer"><X size={17} /></button>
+            <span className="campaign-modal-icon"><Send size={19} /></span><span className="eyebrow text-teal">DERNIÈRE VÉRIFICATION</span><h2 id="campaign-launch-title">Programmer cette campagne</h2>
+            <div className="campaign-launch-summary"><strong>{draft.name}</strong><span>{draft.subject}</span><small>{eligibleCount?.toLocaleString('fr-FR')} contact{eligibleCount === 1 ? '' : 's'} estimé{eligibleCount === 1 ? '' : 's'} · {selectedSender?.email ?? 'aucun expéditeur'}</small></div>
+            <div className="campaign-schedule-choice"><label className={scheduleMode === 'now' ? 'selected' : ''}><input type="radio" name="campaign-schedule" checked={scheduleMode === 'now'} onChange={() => setScheduleMode('now')} /><span><Send size={15} /><strong>Envoyer dès que possible</strong><small>La file de délivrabilité appliquera les limites de warm-up.</small></span></label><label className={scheduleMode === 'later' ? 'selected' : ''}><input type="radio" name="campaign-schedule" checked={scheduleMode === 'later'} onChange={() => setScheduleMode('later')} /><span><CalendarClock size={15} /><strong>Programmer une date</strong><small>La préparation de l’audience commence immédiatement.</small></span></label></div>
+            {scheduleMode === 'later' && <div className="form-field campaign-schedule-field"><label htmlFor="campaign-schedule-date">Date et heure · heure locale du navigateur</label><input id="campaign-schedule-date" type="datetime-local" min={dateTimeLocalInOneHour()} value={scheduledLocal} onChange={(event) => setScheduledLocal(event.target.value)} /></div>}
+            <div className="campaign-readiness-list">
+              {globalChecks.filter((check) => check.required).map((check) => <div key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <CircleCheck size={14} /> : <CircleAlert size={14} />}<span>{check.label}</span></div>)}
+              <div className={selectedSender?.ready ? 'ready' : 'missing'}>{selectedSender?.ready ? <CircleCheck size={14} /> : <CircleAlert size={14} />}<span>Expéditeur confirmé et domaine vérifié</span></div>
+            </div>
+            <label className="campaign-confirm-check"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>Je confirme l’audience et le contenu affichés. Un e-mail ne peut pas être rappelé après acceptation par le serveur SMTP.</span></label>
+            <div className="campaign-modal-actions"><button type="button" className="button-secondary" onClick={() => setLaunchOpen(false)}>Retour</button><button type="button" className="button-primary" disabled={!canSend || !confirmed || saving || eligibleCount === null || eligibleCount < 1 || (scheduleMode === 'later' && !scheduledLocal)} onClick={() => void launchCampaign()}>{saving ? <><LoaderCircle size={14} className="campaign-spin" /> Mise en file…</> : scheduleMode === 'now' ? <><Send size={14} /> Envoyer maintenant</> : <><CalendarClock size={14} /> Programmer</>}</button></div>
+            {!canSend && <p className="campaign-modal-warning">L’envoi reste verrouillé tant que toutes les exigences SMTP, QStash, HTTPS et de vérification ne sont pas satisfaites.</p>}
+          </section>
+        </div>}
+      </div>
+    );
+  }
+
+  if (view === 'detail' && detail) {
+    const statusCounts = detail.deliveryStats ?? {};
+    const sending = detail.status === 'SENDING' || detail.status === 'SCHEDULED';
+    return (
+      <div className="page-wrap campaigns-page campaign-detail-page">
+        <div className="campaign-detail-top"><button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button><span className={`campaign-status campaign-status-${statusTone(detail.status)}`}>{statusLabel(detail.status)}</span></div>
+        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Expéditeur non disponible'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{detail.status === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(detail.status) && <button type="button" className="campaign-cancel-action" disabled={actionBusy} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}</div></div>
+        {detail.lastError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{detail.lastError}</span></div>}
+        <div className="campaign-metric-grid"><div className="campaign-metric-card card-surface"><span><Users size={16} /></span><strong>{detail.totalRecipients.toLocaleString('fr-FR')}</strong><small>Destinataires admissibles</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong>{detail.sentCount.toLocaleString('fr-FR')}</strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong>{detail.opens.toLocaleString('fr-FR')}</strong><small>Ouvertures observées</small></div><div className="campaign-metric-card card-surface"><span><BarChart3 size={16} /></span><strong>{detail.clicks.toLocaleString('fr-FR')}</strong><small>Clics suivis</small></div></div>
+        <div className="campaign-detail-grid"><section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">RÉSULTATS</span><h2>État des destinataires</h2></div><Users size={18} /></div><div className="campaign-status-breakdown">{[['PENDING', 'En attente'], ['SENDING', 'En cours'], ['SENT', 'Acceptés'], ['FAILED', 'Échecs'], ['SKIPPED', 'Exclus'], ['BOUNCED', 'Rebonds'], ['COMPLAINED', 'Plaintes'], ['UNSUBSCRIBED', 'Désinscrits']].map(([key, label]) => <div key={key}><span>{label}</span><strong>{statusCounts[key]?.count ?? detail.deliveryStatuses?.[key] ?? 0}</strong></div>)}</div><p className="campaign-detail-note">Les ouvertures peuvent être comptées plusieurs fois par des relais d’images et ne sont pas une mesure parfaite de lecture. Le statut « accepté » signifie que le serveur SMTP a accepté le message, pas qu’il a atteint la boîte de réception.</p></section>
+          <section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">PROGRAMMATION</span><h2>Historique de la file</h2></div><Clock3 size={18} /></div><div className="campaign-timeline"><div><span className="campaign-timeline-dot" /><div><strong>Audience prévue</strong><small>{formatDate(detail.snapshotAt ?? detail.createdAt)}</small></div><b>{detail.totalRecipients.toLocaleString('fr-FR')}</b></div><div><span className="campaign-timeline-dot" /><div><strong>Envoi demandé</strong><small>{formatDate(detail.scheduledAt)}</small></div></div>{detail.jobs.slice(0, 4).map((job) => <div key={job.id}><span className={`campaign-timeline-dot ${job.status === 'FAILED' ? 'bad' : ''}`} /><div><strong>{job.kind === 'PREPARE' ? 'Préparation de l’audience' : 'Lot d’envoi'} · {statusLabel(job.status)}</strong><small>{formatDate(job.completedAt ?? job.runAt)}</small></div></div>)}</div></section></div>
+        <section className="campaign-detail-card card-surface campaign-events-card"><div className="campaign-section-title"><div><span className="eyebrow text-teal">ACTIVITÉ</span><h2>Événements récents</h2></div><RefreshCw size={17} /></div>{detail.events.length ? <div className="campaign-events-list">{detail.events.map((event, index) => <div key={`${event.type}-${event.occurredAt}-${index}`}><span className={`campaign-event-icon event-${event.type.toLowerCase()}`}>{event.type === 'OPEN' ? <Eye size={13} /> : event.type === 'CLICK' ? <BarChart3 size={13} /> : event.type === 'BOUNCED' || event.type === 'COMPLAINED' ? <CircleAlert size={13} /> : <Check size={13} />}</span><div><strong>{event.type === 'OPEN' ? 'Ouverture observée' : event.type === 'CLICK' ? 'Clic suivi' : event.type === 'BOUNCED' ? 'Rebond reçu' : event.type === 'COMPLAINED' ? 'Plainte reçue' : event.type === 'UNSUBSCRIBED' ? 'Désinscription' : event.type === 'DELIVERED' ? 'Livraison signalée' : event.type === 'SENT' ? 'Accepté par SMTP' : event.type}</strong>{event.url && <small className="campaign-event-url">{event.url}</small>}</div><time>{formatDate(event.occurredAt)}</time></div>)}</div> : <div className="campaign-detail-empty"><Clock3 size={20} /><span>Aucun événement de suivi pour le moment.</span></div>}</section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page-wrap campaigns-page">
+      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 4 · CAMPAGNES</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les signaux de délivrabilité.</p></div><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div>
+      {storageError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{storageError} La migration de campagne doit être appliquée avant d’utiliser cet écran.</span><button type="button" onClick={() => void loadWorkspace()}>Réessayer</button></div>}
+      {data && <>
+        <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? 'Configuration prête pour la campagne sélectionnée.' : 'Les envois réels restent verrouillés.'}</strong><span>SMTP générique · cible choisie pour Phase 4 · aucun repli SES. Les campagnes restent en brouillon tant que les exigences ne sont pas remplies.</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>
+        <div className="campaign-top-metrics"><div className="campaign-metric-card card-surface"><span><FileText size={16} /></span><strong>{data.campaigns.length}</strong><small>Campagnes au total</small></div><div className="campaign-metric-card card-surface"><span><Clock3 size={16} /></span><strong>{data.campaigns.filter((item) => ['SCHEDULED', 'SENDING'].includes(item.status)).length}</strong><small>Programmées / actives</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong>{data.campaigns.reduce((sum, item) => sum + item.sentCount, 0).toLocaleString('fr-FR')}</strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong>{data.campaigns.reduce((sum, item) => sum + item.opens, 0).toLocaleString('fr-FR')}</strong><small>Ouvertures observées</small></div></div>
+      </>}
+      <div className="campaign-library-toolbar"><label className="campaign-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher une campagne…" aria-label="Rechercher une campagne" />{query && <button type="button" onClick={() => setQuery('')} aria-label="Effacer"><X size={13} /></button>}</label><label className="campaign-filter-select"><span>État</span><div className="campaign-select-wrap"><select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}><option value="ALL">Tous</option><option value="DRAFT">Brouillons</option><option value="SCHEDULED">Programmées</option><option value="SENDING">En cours</option><option value="PAUSED">En pause</option><option value="COMPLETED">Terminées</option><option value="FAILED">Échecs</option><option value="CANCELLED">Annulées</option></select><ChevronDown size={13} /></div></label><span className="campaign-result-count">{filteredCampaigns.length} résultat{filteredCampaigns.length === 1 ? '' : 's'}</span></div>
+      {loading || loadingDetail ? <div className="campaign-loading"><LoaderCircle size={18} className="campaign-spin" /> Chargement des campagnes…</div> : filteredCampaigns.length ? <div className="campaign-list">{filteredCampaigns.map((campaign) => <article className="campaign-row card-surface" key={campaign.id}>
+        <div className="campaign-row-icon"><Mail size={18} /></div><div className="campaign-row-main"><div className="campaign-row-heading"><h2>{campaign.name}</h2><span className={`campaign-status campaign-status-${statusTone(campaign.status)}`}>{statusLabel(campaign.status)}</span></div><p>{campaign.subject || 'Objet à définir'} <span>·</span> {campaign.sender?.email || 'Aucun expéditeur'}</p><div className="campaign-row-meta"><span>{campaign.totalRecipients.toLocaleString('fr-FR')} destinataires</span><span>{campaign.sentCount.toLocaleString('fr-FR')} acceptés</span><span>{campaign.opens.toLocaleString('fr-FR')} ouvertures</span><span>{campaign.clicks.toLocaleString('fr-FR')} clics</span>{campaign.scheduledAt && <span><CalendarClock size={12} /> {formatDate(campaign.scheduledAt)}</span>}</div>{campaign.lastError && <small className="campaign-row-error">{campaign.lastError}</small>}</div>
+        <div className="campaign-row-actions">{campaign.status === 'DRAFT' && <button type="button" className="button-primary button-small" onClick={() => void openCampaign(campaign, 'edit')}><Pencil size={13} /> Modifier</button>}<button type="button" className="button-secondary button-small" onClick={() => void openCampaign(campaign, 'detail')}><BarChart3 size={13} /> Suivi</button>{campaign.status === 'DRAFT' && <button type="button" className="campaign-delete-button" onClick={() => void deleteDraft(campaign)} title="Supprimer le brouillon" aria-label={`Supprimer ${campaign.name}`}><Trash2 size={14} /></button>}{['SCHEDULED', 'SENDING'].includes(campaign.status) && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'pause')} title="Mettre en pause" aria-label="Mettre en pause"><Pause size={14} /></button>}{campaign.status === 'PAUSED' && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'resume')} title="Reprendre" aria-label="Reprendre"><Play size={14} /></button>}</div>
+      </article>)}</div> : <div className="campaign-empty card-surface"><span><Send size={23} /></span><h2>{data?.campaigns.length ? 'Aucune campagne correspondante' : 'Votre première campagne commence ici'}</h2><p>{data?.campaigns.length ? 'Modifiez les filtres ou la recherche.' : 'Choisissez un modèle et une audience. Les envois restent bloqués tant que SMTP, QStash et l’expéditeur ne sont pas vérifiés.'}</p>{data?.campaigns.length ? <button type="button" className="button-secondary button-small" onClick={() => { setQuery(''); setFilterStatus('ALL'); }}>Effacer les filtres</button> : <button type="button" className="button-primary" onClick={startNew}><Plus size={15} /> Créer une campagne</button>}</div>}
+      {data?.warmup?.enabled && <p className="campaign-warmup-note"><ShieldCheck size={14} /> Le warm-up est activé : plafond horaire actuel {data.warmup.hourlyLimit.toLocaleString('fr-FR')} envoi(s). Les plafonds sont réservés atomiquement avant chaque tentative SMTP.</p>}
+    </div>
+  );
+}

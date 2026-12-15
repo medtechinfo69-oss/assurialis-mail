@@ -1,0 +1,485 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum ContactStatus {
+  ACTIVE
+  UNSUBSCRIBED
+  BOUNCED
+  COMPLAINED
+}
+
+enum MxStatus {
+  VALID
+  INVALID
+  UNKNOWN
+  NOT_CHECKED
+}
+
+enum ImportStatus {
+  QUEUED
+  PREPARING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ImportChunkStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  PAUSED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum CampaignDeliveryStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+  BOUNCED
+  COMPLAINED
+  UNSUBSCRIBED
+  CANCELLED
+}
+
+enum CampaignEventType {
+  SENT
+  DELIVERED
+  OPEN
+  CLICK
+  UNSUBSCRIBED
+  BOUNCED
+  COMPLAINED
+  FAILED
+}
+
+enum CampaignJobKind {
+  PREPARE
+  SEND
+}
+
+enum CampaignJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum CampaignRatePeriod {
+  HOUR
+  DAY
+}
+
+enum DomainStatus {
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+enum SenderStatus {
+  PENDING_EMAIL
+  VERIFIED
+  DISABLED
+}
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique @db.VarChar(320)
+  passwordHash String
+  totpSecret   String?
+  name         String?         @db.VarChar(120)
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  imports      ImportJob[]
+  uploads      UploadedAsset[]
+
+  @@map("users")
+}
+
+model UploadedAsset {
+  id          String   @id @default(cuid())
+  path        String   @unique @db.VarChar(512)
+  url         String   @db.VarChar(1024)
+  ownerId     String
+  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  size        Int
+  contentType String   @db.VarChar(120)
+  createdAt   DateTime @default(now())
+
+  @@index([ownerId, createdAt])
+  @@map("uploaded_assets")
+}
+
+model Contact {
+  id                 String              @id @default(cuid())
+  email              String              @unique @db.VarChar(320)
+  nom                String              @default("") @db.VarChar(120)
+  prenom             String              @default("") @db.VarChar(120)
+  status             ContactStatus       @default(ACTIVE)
+  consentSource      String?             @db.VarChar(160)
+  consentAt          DateTime?
+  engagementScore    Int                 @default(0)
+  isRoleAddress      Boolean             @default(false)
+  mxStatus           MxStatus            @default(NOT_CHECKED)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  tags               ContactTag[]
+  lists              ContactListMember[]
+  campaignDeliveries CampaignDelivery[]
+
+  @@index([status, createdAt])
+  @@index([nom, prenom])
+  @@map("contacts")
+}
+
+model Tag {
+  id        String       @id @default(cuid())
+  name      String       @unique @db.VarChar(64)
+  color     String       @default("#0FA3B1") @db.VarChar(7)
+  createdAt DateTime     @default(now())
+  contacts  ContactTag[]
+
+  @@map("tags")
+}
+
+model ContactTag {
+  contactId String
+  tagId     String
+  createdAt DateTime @default(now())
+  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, tagId])
+  @@index([tagId])
+  @@map("contact_tags")
+}
+
+model SavedSegment {
+  id        String   @id @default(cuid())
+  name      String   @unique @db.VarChar(120)
+  filters   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("saved_segments")
+}
+
+model ContactList {
+  id          String              @id @default(cuid())
+  name        String              @unique @db.VarChar(120)
+  description String?             @db.VarChar(500)
+  createdAt   DateTime            @default(now())
+  members     ContactListMember[]
+
+  @@map("contact_lists")
+}
+
+model ContactListMember {
+  contactId String
+  listId    String
+  addedAt   DateTime    @default(now())
+  contact   Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  list      ContactList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, listId])
+  @@index([listId])
+  @@map("contact_list_members")
+}
+
+model ImportJob {
+  id             String        @id @default(cuid())
+  ownerId        String
+  owner          User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  originalName   String        @db.VarChar(255)
+  sourcePath     String        @db.VarChar(512)
+  sourceType     String        @db.VarChar(120)
+  fileSize       Int
+  sourceKeyEnc   String        @db.Text
+  sourceIv       String        @db.VarChar(32)
+  columnMap      Json
+  consentSource  String?       @db.VarChar(160)
+  consentAt      DateTime?
+  tagNames       String[]      @default([])
+  listId         String?
+  status         ImportStatus  @default(QUEUED)
+  totalRows      Int           @default(0)
+  totalChunks    Int           @default(0)
+  processedRows  Int           @default(0)
+  importedCount  Int           @default(0)
+  duplicateCount Int           @default(0)
+  invalidCount   Int           @default(0)
+  skippedCount   Int           @default(0)
+  flaggedCount   Int           @default(0)
+  errorMessage   String?       @db.Text
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  completedAt    DateTime?
+  chunks         ImportChunk[]
+  issues         ImportIssue[]
+
+  @@index([ownerId, createdAt])
+  @@map("import_jobs")
+}
+
+model ImportChunk {
+  id          String            @id @default(cuid())
+  jobId       String
+  job         ImportJob         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  index       Int
+  rowStart    Int
+  rowEnd      Int
+  chunkPath   String            @db.VarChar(512)
+  rowCount    Int
+  imported    Int               @default(0)
+  duplicates  Int               @default(0)
+  invalid     Int               @default(0)
+  skipped     Int               @default(0)
+  flagged     Int               @default(0)
+  status      ImportChunkStatus @default(PENDING)
+  completedAt DateTime?
+  createdAt   DateTime          @default(now())
+
+  @@unique([jobId, index])
+  @@index([jobId, status, index])
+  @@map("import_chunks")
+}
+
+model ImportIssue {
+  id        String    @id @default(cuid())
+  jobId     String
+  job       ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  rowNumber Int
+  email     String?   @db.VarChar(320)
+  category  String    @db.VarChar(40)
+  reason    String    @db.VarChar(500)
+  createdAt DateTime  @default(now())
+
+  @@unique([jobId, rowNumber])
+  @@index([jobId, category])
+  @@map("import_issues")
+}
+
+model SendingDomain {
+  id                    String           @id @default(cuid())
+  domain                String           @unique @db.VarChar(253)
+  status                DomainStatus     @default(PENDING)
+  dkimTokens            String[]         @default([])
+  manualDkimRecords     Json?
+  sesVerificationStatus String?          @db.VarChar(40)
+  sesDkimStatus         String?          @db.VarChar(40)
+  verifiedForSending    Boolean          @default(false)
+  trackingDomain        String           @db.VarChar(253)
+  lastDnsResults        Json?
+  lastCheckedAt         DateTime?
+  bimiLogoUrl           String?          @db.VarChar(1024)
+  bimiVmcUrl            String?          @db.VarChar(1024)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  senders               SenderIdentity[]
+
+  @@unique([trackingDomain])
+  @@index([status, updatedAt])
+  @@map("sending_domains")
+}
+
+model SenderIdentity {
+  id                     String        @id @default(cuid())
+  domainId               String
+  domain                 SendingDomain @relation(fields: [domainId], references: [id], onDelete: Restrict)
+  displayName            String        @db.VarChar(120)
+  email                  String        @unique @db.VarChar(320)
+  replyTo                String?       @db.VarChar(320)
+  status                 SenderStatus  @default(PENDING_EMAIL)
+  emailVerifiedAt        DateTime?
+  verificationTokenHash  String?       @unique @db.VarChar(64)
+  verificationExpiresAt  DateTime?
+  lastVerificationSentAt DateTime?
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+  campaigns              Campaign[]
+
+  @@index([domainId, status])
+  @@map("sender_identities")
+}
+
+model DeliverabilitySettings {
+  id              String    @id @default("default")
+  warmupEnabled   Boolean   @default(true)
+  warmupStartedAt DateTime?
+  dailyLimits     Int[]     @default([200, 500, 1000, 2000, 4000, 6000, 10000])
+  hourlyLimit     Int       @default(100)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("deliverability_settings")
+}
+
+model EmailTemplate {
+  id          String   @id @default(cuid())
+  name        String   @db.VarChar(120)
+  category    String   @db.VarChar(60)
+  description String   @default("") @db.VarChar(280)
+  subject     String   @db.VarChar(255)
+  preheader   String   @default("") @db.VarChar(255)
+  blocks      Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category, updatedAt])
+  @@map("email_templates")
+}
+
+model Campaign {
+  id              String             @id @default(cuid())
+  name            String             @db.VarChar(160)
+  subject         String?            @db.VarChar(255)
+  preheader       String?            @db.VarChar(255)
+  content         Json?
+  templateId      String?            @db.VarChar(128)
+  templateName    String?            @db.VarChar(120)
+  audience        Json?
+  senderId        String?
+  sender          SenderIdentity?    @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  status          CampaignStatus     @default(DRAFT)
+  scheduledAt     DateTime?
+  snapshotAt      DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  totalRecipients Int                @default(0)
+  sentCount       Int                @default(0)
+  failedCount     Int                @default(0)
+  skippedCount    Int                @default(0)
+  queueSequence   Int                @default(0)
+  lastError       String?            @db.Text
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  deliveries      CampaignDelivery[]
+  jobs            CampaignJob[]
+  events          CampaignEvent[]
+
+  @@index([status, scheduledAt])
+  @@index([updatedAt])
+  @@map("campaigns")
+}
+
+model CampaignDelivery {
+  id                   String                 @id @default(cuid())
+  campaignId           String
+  campaign             Campaign               @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contactId            String
+  contact              Contact                @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  status               CampaignDeliveryStatus @default(PENDING)
+  attempts             Int                    @default(0)
+  lockedAt             DateTime?
+  messageId            String?                @unique @db.VarChar(512)
+  unsubscribeTokenHash String                 @unique @db.VarChar(64)
+  trackingTokenHash    String                 @unique @db.VarChar(64)
+  sentAt               DateTime?
+  deliveredAt          DateTime?
+  firstOpenedAt        DateTime?
+  lastOpenedAt         DateTime?
+  openCount            Int                    @default(0)
+  firstClickedAt       DateTime?
+  lastClickedAt        DateTime?
+  clickCount           Int                    @default(0)
+  failureMessage       String?                @db.VarChar(500)
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  events               CampaignEvent[]
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, status, createdAt])
+  @@index([status, lockedAt])
+  @@map("campaign_deliveries")
+}
+
+model CampaignJob {
+  id              String            @id @default(cuid())
+  campaignId      String
+  campaign        Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  sequence        Int
+  kind            CampaignJobKind
+  status          CampaignJobStatus @default(PENDING)
+  runAt           DateTime          @default(now())
+  cursorId        String?
+  attempts        Int               @default(0)
+  dispatchAttempt Int               @default(0)
+  dispatchedAt    DateTime?
+  qstashMessageId String?           @db.VarChar(160)
+  lockedAt        DateTime?
+  lastError       String?           @db.VarChar(500)
+  completedAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@unique([campaignId, sequence])
+  @@index([status, runAt, dispatchedAt])
+  @@index([campaignId, status])
+  @@map("campaign_jobs")
+}
+
+model CampaignEvent {
+  id         String            @id @default(cuid())
+  campaignId String
+  campaign   Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  deliveryId String
+  delivery   CampaignDelivery  @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  type       CampaignEventType
+  source     String            @default("internal") @db.VarChar(40)
+  externalId String?           @db.VarChar(255)
+  url        String?           @db.VarChar(2048)
+  metadata   Json?
+  occurredAt DateTime          @default(now())
+  createdAt  DateTime          @default(now())
+
+  @@unique([source, externalId])
+  @@index([campaignId, type, occurredAt])
+  @@index([deliveryId, type, occurredAt])
+  @@map("campaign_events")
+}
+
+model CampaignSendBucket {
+  id          String             @id @default(cuid())
+  period      CampaignRatePeriod
+  bucketStart DateTime
+  reserved    Int                @default(0)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([period, bucketStart])
+  @@index([bucketStart])
+  @@map("campaign_send_buckets")
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  actor     String   @db.VarChar(320)
+  action    String   @db.VarChar(120)
+  entity    String?  @db.VarChar(120)
+  entityId  String?  @db.VarChar(160)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("activity_logs")
+}

@@ -1,0 +1,107 @@
+import { ContactStatus, Prisma } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { prisma } from '@/lib/prisma';
+import { CONTACT_STATUSES, isRoleAddress, isValidEmail, normalizeEmail } from '@/lib/contacts';
+import { errorResponse, requireUser, unauthorized } from '@/lib/api';
+
+const contactInput = z.object({
+  email: z.string().trim().email().max(320),
+  nom: z.string().trim().max(120).default(''),
+  prenom: z.string().trim().max(120).default(''),
+  status: z.enum(['ACTIVE', 'UNSUBSCRIBED', 'BOUNCED', 'COMPLAINED']).default('ACTIVE'),
+  consentSource: z.string().trim().max(160).optional().nullable(),
+  consentAt: z.string().datetime().optional().nullable(),
+  tagNames: z.array(z.string().trim().min(1).max(64)).max(20).default([]),
+  listIds: z.array(z.string().min(1)).max(20).default([]),
+});
+
+function makeWhere(searchParams: URLSearchParams): Prisma.ContactWhereInput {
+  const q = (searchParams.get('q') ?? '').trim();
+  const status = searchParams.get('status');
+  const tag = searchParams.get('tag');
+  const listId = searchParams.get('listId');
+  const role = searchParams.get('role');
+  const where: Prisma.ContactWhereInput = {};
+  if (q) {
+    where.OR = [
+      { email: { contains: q, mode: 'insensitive' } },
+      { nom: { contains: q, mode: 'insensitive' } },
+      { prenom: { contains: q, mode: 'insensitive' } },
+    ];
+  }
+  if (status && CONTACT_STATUSES.includes(status as ContactStatus)) where.status = status as ContactStatus;
+  if (tag) where.tags = { some: { tag: { name: tag } } };
+  if (listId) where.lists = { some: { listId } };
+  if (role === 'true') where.isRoleAddress = true;
+  if (role === 'false') where.isRoleAddress = false;
+  return where;
+}
+
+export async function GET(request: NextRequest) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const params = request.nextUrl.searchParams;
+  const page = Math.max(1, Number(params.get('page') ?? '1') || 1);
+  const pageSize = Math.min(100, Math.max(10, Number(params.get('pageSize') ?? '20') || 20));
+  const where = makeWhere(params);
+  const [total, contacts] = await prisma.$transaction([
+    prisma.contact.count({ where }),
+    prisma.contact.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { email: 'asc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: { tags: { include: { tag: true } }, lists: { include: { list: true } } },
+    }),
+  ]);
+  return NextResponse.json({
+    contacts: contacts.map((contact) => ({
+      ...contact,
+      tags: contact.tags.map(({ tag }) => tag),
+      lists: contact.lists.map(({ list }) => list),
+    })),
+    pagination: { page, pageSize, total, pages: Math.max(1, Math.ceil(total / pageSize)) },
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    const body = contactInput.parse(await request.json());
+    const email = normalizeEmail(body.email);
+    if (!isValidEmail(email)) return NextResponse.json({ error: 'Format d’adresse e-mail invalide.' }, { status: 422 });
+    if (body.status === 'ACTIVE' && (!body.consentSource?.trim() || !body.consentAt)) {
+      return NextResponse.json({ error: 'Pour un contact actif, indiquez la source et la date du consentement.' }, { status: 422 });
+    }
+    const contact = await prisma.$transaction(async (tx) => {
+      const tags = await Promise.all(Array.from(new Set(body.tagNames.map((tag) => tag.trim()).filter(Boolean))).map((name) =>
+        tx.tag.upsert({ where: { name }, update: {}, create: { name } }),
+      ));
+      return tx.contact.create({
+        data: {
+          email,
+          nom: body.nom,
+          prenom: body.prenom,
+          status: body.status,
+          consentSource: body.consentSource?.trim() || null,
+          consentAt: body.consentAt ? new Date(body.consentAt) : null,
+          isRoleAddress: isRoleAddress(email),
+          mxStatus: 'NOT_CHECKED',
+          tags: { create: tags.map((tag) => ({ tag: { connect: { id: tag.id } } })) },
+          lists: { create: body.listIds.map((listId) => ({ list: { connect: { id: listId } } })) },
+        },
+        include: { tags: { include: { tag: true } } },
+      });
+    });
+    await prisma.activityLog.create({ data: { actor: user.email, action: 'contact.created', entity: 'Contact', entityId: contact.id } });
+    return NextResponse.json({ contact: { ...contact, tags: contact.tags.map(({ tag }) => tag) } }, { status: 201 });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json({ error: 'Cette adresse e-mail existe déjà dans vos contacts.' }, { status: 409 });
+    }
+    if (error instanceof z.ZodError) return NextResponse.json({ error: 'Vérifiez les champs du formulaire.', details: error.flatten() }, { status: 422 });
+    return errorResponse(error);
+  }
+}

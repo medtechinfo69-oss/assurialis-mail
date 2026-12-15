@@ -1,0 +1,94 @@
+import { Prisma } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { requireUser, unauthorized } from '@/lib/api';
+import { campaignDraftSchema } from '@/lib/campaign-validation';
+import { campaignAudienceWhere } from '@/lib/campaign-audience';
+
+export const dynamic = 'force-dynamic';
+
+type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(_request: Request, { params }: RouteContext) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const { id } = await params;
+  const campaign = await prisma.campaign.findUnique({
+    where: { id },
+    include: {
+      sender: { select: { id: true, displayName: true, email: true, status: true } },
+      jobs: { orderBy: { sequence: 'desc' }, take: 5, select: { id: true, kind: true, status: true, runAt: true, lastError: true, completedAt: true } },
+    },
+  });
+  if (!campaign) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
+  const [deliveryStats, recentEvents] = await Promise.all([
+    prisma.campaignDelivery.groupBy({
+      by: ['status'],
+      where: { campaignId: id },
+      _count: { _all: true },
+      _sum: { openCount: true, clickCount: true },
+    }),
+    prisma.campaignEvent.findMany({
+      where: { campaignId: id },
+      orderBy: { occurredAt: 'desc' },
+      take: 25,
+      select: { type: true, source: true, url: true, occurredAt: true },
+    }),
+  ]);
+  return NextResponse.json({
+    campaign: {
+      ...campaign,
+      deliveryStats: Object.fromEntries(deliveryStats.map((row) => [row.status, {
+        count: row._count._all, opens: row._sum.openCount ?? 0, clicks: row._sum.clickCount ?? 0,
+      }])),
+      events: recentEvents,
+    },
+  });
+}
+
+export async function PATCH(request: NextRequest, { params }: RouteContext) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const { id } = await params;
+  const parsed = campaignDraftSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'Vérifiez les informations et le contenu de la campagne.' }, { status: 422 });
+  const existing = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true } });
+  if (!existing) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
+  if (existing.status !== 'DRAFT') return NextResponse.json({ error: 'Seuls les brouillons peuvent être modifiés.' }, { status: 409 });
+  try {
+    await campaignAudienceWhere(parsed.data.audience);
+    if (parsed.data.senderId) {
+      const sender = await prisma.senderIdentity.findUnique({ where: { id: parsed.data.senderId }, select: { id: true } });
+      if (!sender) return NextResponse.json({ error: 'L’identité expéditeur sélectionnée est introuvable.' }, { status: 422 });
+    }
+    const campaign = await prisma.campaign.update({
+      where: { id },
+      data: {
+        name: parsed.data.name,
+        subject: parsed.data.subject,
+        preheader: parsed.data.preheader,
+        senderId: parsed.data.senderId || null,
+        templateId: parsed.data.templateId || null,
+        templateName: parsed.data.templateName || null,
+        audience: parsed.data.audience as unknown as Prisma.InputJsonValue,
+        content: parsed.data.blocks as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await prisma.activityLog.create({ data: { actor: user.email, action: 'campaign.updated', entity: 'Campaign', entityId: id } });
+    return NextResponse.json({ campaign });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Impossible de modifier la campagne.' }, { status: 422 });
+  }
+}
+
+export async function DELETE(_request: Request, { params }: RouteContext) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const { id } = await params;
+  const campaign = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true } });
+  if (!campaign) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
+  if (campaign.status !== 'DRAFT') return NextResponse.json({ error: 'Seuls les brouillons peuvent être supprimés.' }, { status: 409 });
+  await prisma.campaign.delete({ where: { id } });
+  await prisma.activityLog.create({ data: { actor: user.email, action: 'campaign.deleted', entity: 'Campaign', entityId: id } });
+  return NextResponse.json({ ok: true });
+}

@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: assurialis-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: assurialis
+      POSTGRES_PASSWORD: assurialis_local_only
+      POSTGRES_DB: assurialis
+    ports:
+      - '5432:5432'
+    volumes:
+      - assurialis_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U assurialis -d assurialis']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  assurialis_postgres:

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["cdg1"],
+  "functions": {
+    "src/app/api/jobs/**/*.ts": { "maxDuration": 60 },
+    "src/app/api/imports/**/*.ts": { "maxDuration": 60 },
+    "src/app/api/cron/domain-health/route.ts": { "maxDuration": 60 },
+    "src/app/api/cron/campaign-dispatch/route.ts": { "maxDuration": 60 },
+    "src/app/api/jobs/campaign/route.ts": { "maxDuration": 60 },
+    "src/app/api/**/*.ts": { "maxDuration": 30 }
+  },
+  "schedules": {
+    "daily-cleanup": {
+      "path": "/api/cron/daily-cleanup",
+      "schedule": "17 2 * * *",
+      "requestMethod": "GET"
+    },
+    "domain-health": {
+      "path": "/api/cron/domain-health",
+      "schedule": "30 6 * * *",
+      "requestMethod": "GET"
+    },
+    "campaign-dispatch": {
+      "path": "/api/cron/campaign-dispatch",
+      "schedule": "*/15 * * * *",
+      "requestMethod": "GET"
+    }
+  }
+}
