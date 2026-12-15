@@ -19,11 +19,15 @@ export const campaignDraftSchema = z.object({
   subject: personalizedText(255).min(1),
   preheader: personalizedText(255).default(''),
   senderId: z.string().trim().min(1).max(128).nullable().optional(),
+  smtpAccountId: z.string().trim().min(1).max(128).nullable().optional(),
   templateId: z.string().trim().max(128).nullable().optional(),
   templateName: z.string().trim().max(120).nullable().optional(),
   audience: campaignAudienceSchema,
   blocks: z.array(emailTemplateBlockSchema).min(1).max(40),
 }).superRefine((campaign, context) => {
+  if (campaign.senderId && campaign.smtpAccountId) {
+    context.addIssue({ code: 'custom', path: ['senderId'], message: 'Choisissez un seul expéditeur (domaine vérifié ou compte SMTP direct).' });
+  }
   const ids = campaign.blocks.map((block) => block.id);
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: 'Chaque bloc doit avoir un identifiant unique.' });

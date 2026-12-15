@@ -12,6 +12,7 @@ Plateforme privée de gestion de contacts et de préparation des e-mails marketi
 - Chronologie détaillée par contact avec filtres rapides (ouverts sans clic, cliqués, leads chauds, non ouverts, rebonds, désinscrits, plaintes) et recherche.
 - Exports `.xlsx` multi-onglets (`Synthèse`, `Liens cliqués`, `Contacts`), `.csv` UTF-8 sécurisé et impression PDF native (`@media print`).
 - En-têtes de sécurité globaux dans `next.config.mjs` (`X-Robots-Tag: noindex, nofollow, noarchive`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`).
+- **Multi-expéditeurs SMTP (`/settings`)** : en plus du compte serveur principal défini dans Vercel (`SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM_EMAIL` + liste optionnelle `SMTP_ALLOWED_FROM`), l’administrateur peut enregistrer plusieurs comptes SMTP (Gmail, Google Workspace, Brevo, OVH, Amazon SES SMTP ou personnalisé) avec mot de passe chiffré AES-256-GCM en base (`AUTH_SECRET`), plafond quotidien individuel, test d’envoi en un clic et sélection par campagne.
 
 ## Phases livrées
 

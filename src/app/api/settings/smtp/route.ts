@@ -1,0 +1,88 @@
+import { Prisma } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { requireUser, unauthorized } from '@/lib/api';
+import { encryptSecret } from '@/lib/security';
+import {
+  getEnvSmtpStatus,
+  SMTP_PRESETS,
+  smtpAccountCreateSchema,
+  toSafeSmtpAccount,
+} from '@/lib/email/smtp-accounts';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    const accounts = await prisma.smtpAccount.findMany({
+      orderBy: [{ isDefault: 'desc' }, { isEnabled: 'desc' }, { createdAt: 'desc' }],
+    });
+    return NextResponse.json({
+      envStatus: getEnvSmtpStatus(),
+      accounts: accounts.map(toSafeSmtpAccount),
+      presets: SMTP_PRESETS,
+    });
+  } catch (error) {
+    console.error('SMTP settings load failed:', error instanceof Error ? error.message : 'unknown');
+    return NextResponse.json({
+      error: 'Impossible de charger les comptes SMTP. Vérifiez la migration de base de données.',
+      envStatus: getEnvSmtpStatus(),
+      accounts: [],
+      presets: SMTP_PRESETS,
+    }, { status: 503 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const parsed = smtpAccountCreateSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    const first = parsed.error.issues[0]?.message ?? 'Vérifiez les champs du compte SMTP.';
+    return NextResponse.json({ error: first }, { status: 422 });
+  }
+  const data = parsed.data;
+  try {
+    const encryptedPassword = encryptSecret(data.password);
+    const created = await prisma.$transaction(async (tx) => {
+      if (data.isDefault) {
+        await tx.smtpAccount.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
+      }
+      return tx.smtpAccount.create({
+        data: {
+          label: data.label,
+          providerPreset: data.providerPreset,
+          host: data.host,
+          port: data.port,
+          username: data.username,
+          encryptedPassword,
+          fromEmail: data.fromEmail,
+          fromName: data.fromName,
+          replyTo: data.replyTo || null,
+          dailyLimit: data.dailyLimit,
+          isDefault: data.isDefault,
+          isEnabled: data.isEnabled,
+        },
+      });
+    });
+    await prisma.activityLog.create({
+      data: {
+        actor: user.email,
+        action: 'smtp-account.created',
+        entity: 'SmtpAccount',
+        entityId: created.id,
+        metadata: { fromEmail: created.fromEmail, host: created.host, port: created.port },
+      },
+    });
+    return NextResponse.json({ account: toSafeSmtpAccount(created) }, { status: 201 });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json({ error: 'Un compte SMTP existe déjà pour cette adresse expéditeur.' }, { status: 409 });
+    }
+    console.error('SMTP account creation failed:', error instanceof Error ? error.message : 'unknown');
+    return NextResponse.json({ error: 'Impossible d’enregistrer le compte SMTP.' }, { status: 500 });
+  }
+}

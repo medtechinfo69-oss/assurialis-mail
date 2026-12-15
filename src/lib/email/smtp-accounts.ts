@@ -1,0 +1,315 @@
+import { Message, SMTPClient } from 'emailjs';
+import { z } from 'zod';
+
+export type SmtpPresetKey = 'gmail' | 'workspace' | 'brevo' | 'ovh' | 'ses' | 'custom';
+
+export type SmtpPreset = {
+  key: SmtpPresetKey;
+  label: string;
+  host: string;
+  port: 465 | 587 | 2525;
+  dailyLimit: number;
+  note: string;
+  isConsumer: boolean;
+};
+
+export const SMTP_PRESETS: SmtpPreset[] = [
+  {
+    key: 'gmail',
+    label: 'Gmail personnel',
+    host: 'smtp.gmail.com',
+    port: 465,
+    dailyLimit: 400,
+    note: 'Utilisez un mot de passe d’application Google (16 caractères). Limité à ~500 e-mails/jour.',
+    isConsumer: true,
+  },
+  {
+    key: 'workspace',
+    label: 'Google Workspace',
+    host: 'smtp.gmail.com',
+    port: 465,
+    dailyLimit: 1500,
+    note: 'Compte professionnel sur votre domaine. Utilisez un mot de passe d’application Google.',
+    isConsumer: false,
+  },
+  {
+    key: 'brevo',
+    label: 'Brevo SMTP',
+    host: 'smtp-relay.brevo.com',
+    port: 587,
+    dailyLimit: 5000,
+    note: 'Recommandé pour les campagnes marketing Assurialis avec domaine vérifié.',
+    isConsumer: false,
+  },
+  {
+    key: 'ovh',
+    label: 'OVH / Zimbra',
+    host: 'ssl0.ovh.net',
+    port: 465,
+    dailyLimit: 500,
+    note: 'Boîte e-mail hébergée OVH sur votre domaine.',
+    isConsumer: false,
+  },
+  {
+    key: 'ses',
+    label: 'Amazon SES SMTP',
+    host: 'email-smtp.eu-west-1.amazonaws.com',
+    port: 587,
+    dailyLimit: 10000,
+    note: 'Haute délivrabilité et coûts très bas après sortie du sandbox AWS.',
+    isConsumer: false,
+  },
+  {
+    key: 'custom',
+    label: 'Autre serveur SMTP',
+    host: '',
+    port: 587,
+    dailyLimit: 500,
+    note: 'Mailgun, Resend SMTP, Postmark, Zoho ou serveur SMTP dédié.',
+    isConsumer: false,
+  },
+];
+
+const PRIVATE_HOST_RE = /^(localhost|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.|\[?::1\]?|.*\.local$|.*\.internal$)/i;
+const HOSTNAME_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+
+export function isSafeSmtpHost(raw: string): boolean {
+  const host = raw.trim().toLowerCase();
+  if (!host || host.includes('://') || /[\s/\\:?#@\u0000-\u001f\u007f]/.test(host)) return false;
+  if (PRIVATE_HOST_RE.test(host)) return false;
+  return HOSTNAME_RE.test(host);
+}
+
+export function isConsumerMailbox(host: string, email: string): boolean {
+  const domain = email.trim().toLowerCase().split('@')[1] ?? '';
+  if (['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.fr', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'outlook.fr', 'live.fr', 'orange.fr', 'wanadoo.fr'].includes(domain)) {
+    return true;
+  }
+  return host.trim().toLowerCase() === 'smtp.gmail.com' && domain === 'gmail.com';
+}
+
+export function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim();
+}
+
+export function parseAllowedFromEmails(): string[] {
+  const list = new Set<string>();
+  const primary = process.env.SMTP_FROM_EMAIL?.trim().toLowerCase();
+  if (primary) list.add(primary);
+  const extra = process.env.SMTP_ALLOWED_FROM?.trim() ?? '';
+  for (const part of extra.split(/[,;\s]+/)) {
+    const email = part.trim().toLowerCase();
+    if (email && email.includes('@')) list.add(email);
+  }
+  return Array.from(list);
+}
+
+export function isEmailAllowedByEnv(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return parseAllowedFromEmails().includes(normalized);
+}
+
+export const smtpAccountCreateSchema = z.object({
+  label: z.string().trim().min(2, 'Nom requis (min. 2 caractères).').max(100),
+  providerPreset: z.enum(['gmail', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).default('custom'),
+  host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.'),
+  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.'),
+  username: z.string().trim().min(1, 'Identifiant SMTP requis.').max(320),
+  password: z.string().min(4, 'Mot de passe ou mot de passe d’application requis.').max(512),
+  fromEmail: z.string().trim().toLowerCase().email('Adresse expéditeur invalide.').max(320),
+  fromName: z.string().trim().min(1, 'Nom d’affichage requis.').max(120),
+  replyTo: z.string().trim().toLowerCase().email('Adresse de réponse invalide.').max(320).optional().or(z.literal('')),
+  dailyLimit: z.coerce.number().int().min(1).max(100_000).default(400),
+  isDefault: z.boolean().optional().default(false),
+  isEnabled: z.boolean().optional().default(true),
+});
+
+export const smtpAccountUpdateSchema = z.object({
+  label: z.string().trim().min(2).max(100).optional(),
+  providerPreset: z.enum(['gmail', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).optional(),
+  host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.').optional(),
+  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.').optional(),
+  username: z.string().trim().min(1).max(320).optional(),
+  password: z.string().max(512).optional(),
+  fromEmail: z.string().trim().toLowerCase().email().max(320).optional(),
+  fromName: z.string().trim().min(1).max(120).optional(),
+  replyTo: z.string().trim().toLowerCase().email().max(320).optional().or(z.literal('')),
+  dailyLimit: z.coerce.number().int().min(1).max(100_000).optional(),
+  isDefault: z.boolean().optional(),
+  isEnabled: z.boolean().optional(),
+});
+
+export type SafeSmtpAccount = {
+  id: string;
+  label: string;
+  providerPreset: string;
+  host: string;
+  port: number;
+  username: string;
+  fromEmail: string;
+  fromName: string;
+  replyTo: string | null;
+  dailyLimit: number;
+  isDefault: boolean;
+  isEnabled: boolean;
+  isConsumer: boolean;
+  hasPassword: boolean;
+  lastTestedAt: string | null;
+  lastTestError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function toSafeSmtpAccount(account: {
+  id: string;
+  label: string;
+  providerPreset: string;
+  host: string;
+  port: number;
+  username: string;
+  encryptedPassword: string;
+  fromEmail: string;
+  fromName: string;
+  replyTo: string | null;
+  dailyLimit: number;
+  isDefault: boolean;
+  isEnabled: boolean;
+  lastTestedAt: Date | null;
+  lastTestError: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}): SafeSmtpAccount {
+  return {
+    id: account.id,
+    label: account.label,
+    providerPreset: account.providerPreset,
+    host: account.host,
+    port: account.port,
+    username: account.username,
+    fromEmail: account.fromEmail,
+    fromName: account.fromName,
+    replyTo: account.replyTo,
+    dailyLimit: account.dailyLimit,
+    isDefault: account.isDefault,
+    isEnabled: account.isEnabled,
+    isConsumer: isConsumerMailbox(account.host, account.fromEmail),
+    hasPassword: Boolean(account.encryptedPassword),
+    lastTestedAt: account.lastTestedAt ? account.lastTestedAt.toISOString() : null,
+    lastTestError: account.lastTestError,
+    createdAt: account.createdAt.toISOString(),
+    updatedAt: account.updatedAt.toISOString(),
+  };
+}
+
+export function getEnvSmtpStatus() {
+  const provider = (process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase();
+  const host = process.env.SMTP_HOST?.trim() || null;
+  const port = Number(process.env.SMTP_PORT) || null;
+  const user = process.env.SMTP_USER?.trim() || null;
+  const fromEmail = process.env.SMTP_FROM_EMAIL?.trim().toLowerCase() || null;
+  const passwordSet = Boolean(process.env.SMTP_PASSWORD);
+  const allowedFrom = parseAllowedFromEmails();
+  const appUrl = process.env.APP_URL?.trim() || null;
+  const qstashConfigured = Boolean(
+    process.env.QSTASH_TOKEN?.trim() &&
+    process.env.QSTASH_CURRENT_SIGNING_KEY?.trim() &&
+    process.env.QSTASH_NEXT_SIGNING_KEY?.trim(),
+  );
+  const webhookConfigured = Boolean(process.env.MAIL_WEBHOOK_SECRET && process.env.MAIL_WEBHOOK_SECRET.length >= 32);
+  const blobConfigured = Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+
+  return {
+    provider,
+    host,
+    port,
+    user,
+    fromEmail,
+    allowedFrom,
+    passwordSet,
+    smtpReady: Boolean(provider === 'smtp' && host && port && user && passwordSet && fromEmail),
+    isConsumer: Boolean(host && fromEmail && isConsumerMailbox(host, fromEmail)),
+    appUrl,
+    appUrlReady: Boolean(appUrl && appUrl.startsWith('https://')),
+    qstashConfigured,
+    webhookConfigured,
+    blobConfigured,
+    spfInclude: process.env.SMTP_SPF_INCLUDE?.trim() || null,
+  };
+}
+
+export function formatSmtpError(error: unknown): string {
+  const record = error && typeof error === 'object' ? error as { code?: unknown; responseCode?: unknown; message?: unknown } : {};
+  const msg = typeof record.message === 'string' ? record.message : '';
+  if (/535|Username and Password not accepted|BadCredentials/i.test(msg)) {
+    return 'Authentification refusée (535). Vérifiez l’adresse e-mail et le mot de passe d’application (16 caractères sans espaces).';
+  }
+  if (/EAUTH|authentication/i.test(msg) || (typeof record.code === 'string' && /AUTH/i.test(record.code))) {
+    return 'Échec d’authentification SMTP. Vérifiez l’identifiant et le mot de passe.';
+  }
+  if (/ETIMEDOUT|timeout|ECONNREFUSED|ENOTFOUND/i.test(msg)) {
+    return 'Connexion au serveur SMTP impossible. Vérifiez l’hôte et le port (465 ou 587).';
+  }
+  if (typeof record.responseCode === 'number') {
+    return `Le serveur SMTP a refusé l’opération (code ${record.responseCode}).`;
+  }
+  return msg ? msg.slice(0, 260) : 'Erreur SMTP inconnue.';
+}
+
+export async function sendTestSmtpEmail({
+  host,
+  port,
+  username,
+  password,
+  fromEmail,
+  fromName,
+  replyTo,
+  to,
+}: {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  fromEmail: string;
+  fromName: string;
+  replyTo?: string | null;
+  to: string;
+}) {
+  if (!isSafeSmtpHost(host)) throw new Error('Nom d’hôte SMTP non autorisé.');
+  const safeName = sanitizeHeaderValue(fromName || 'Assurialis');
+  const subject = 'Test SMTP réussi · Assurialis Mail';
+  const nowLabel = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' }).format(new Date());
+  const text = [
+    'Bonjour,',
+    '',
+    `Cet e-mail confirme que votre compte SMTP (${fromEmail} via ${host}:${port}) fonctionne depuis Assurialis Mail.`,
+    `Date du test : ${nowLabel} UTC`,
+    '',
+    'Assurialis · L’assurance en toute confiance',
+  ].join('\n');
+  const html = `<!doctype html><html lang="fr"><body style="margin:0;padding:28px;background:#f4f7fb;font-family:Arial,sans-serif;color:#17263c"><table role="presentation" style="max-width:560px;margin:auto;background:#ffffff;border-radius:14px;padding:30px;border:1px solid #e4ebf2"><tr><td><div style="font-size:13px;font-weight:700;letter-spacing:.12em;color:#0FA3B1;margin-bottom:8px">ASSURIALIS MAIL · TEST SMTP</div><h1 style="font-size:21px;color:#0B2A5B;margin:0 0 12px">Connexion vérifiée avec succès</h1><p style="font-size:14px;line-height:1.6;margin:0 0 14px">Votre expéditeur <strong>${fromEmail}</strong> (${host}:${port}) peut désormais envoyer des e-mails depuis votre espace privé Assurialis.</p><p style="font-size:12px;color:#6c7d93;margin:0 0 18px">Horodatage du test : ${nowLabel} UTC</p><p style="font-size:11px;color:#8e9cae;border-top:1px solid #edf1f6;padding-top:14px;margin:0">Assurialis · L’assurance en toute confiance</p></td></tr></table></body></html>`;
+
+  const client = new SMTPClient({
+    host,
+    port,
+    user: username,
+    password,
+    ssl: port === 465,
+    tls: port !== 465,
+    timeout: 10_000,
+    authentication: ['PLAIN', 'LOGIN'],
+  });
+  const message = new Message({
+    from: `${safeName} <${fromEmail}>`,
+    to,
+    subject,
+    text,
+    attachment: [{ data: html, alternative: true, contentType: 'text/html; charset=utf-8' }],
+    ...(replyTo ? { 'Reply-To': replyTo } : {}),
+  });
+  try {
+    await client.sendAsync(message);
+  } finally {
+    client.close();
+  }
+}

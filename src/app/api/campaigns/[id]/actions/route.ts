@@ -44,7 +44,10 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const sender = campaign.senderId
     ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })
     : null;
-  const readiness = campaignReadiness(sender);
+  const smtpAccount = campaign.smtpAccountId
+    ? await prisma.smtpAccount.findUnique({ where: { id: campaign.smtpAccountId } })
+    : null;
+  const readiness = campaignReadiness(sender, smtpAccount);
   if (!readiness.ready) {
     return NextResponse.json({ error: 'La configuration d’envoi n’est pas prête ; la campagne reste en pause.', readiness }, { status: 409 });
   }

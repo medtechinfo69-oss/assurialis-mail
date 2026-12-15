@@ -25,6 +25,16 @@ import {
 import { detectClientInfo, extractGeoInfo } from '@/lib/campaign-tracking';
 import { getWarmupLimits, validateWarmupLimits } from '@/lib/deliverability/warmup';
 import { buildComplianceHeaders } from '@/lib/email/headers';
+import {
+  formatSmtpError,
+  isConsumerMailbox,
+  isEmailAllowedByEnv,
+  isSafeSmtpHost,
+  sanitizeHeaderValue,
+  smtpAccountCreateSchema,
+  toSafeSmtpAccount,
+} from '@/lib/email/smtp-accounts';
+import { decryptSecret, encryptSecret } from '@/lib/security';
 
 const TEST_SECRET = 'test-auth-secret-minimum-32-characters-long-1234';
 const TEST_WEBHOOK_SECRET = 'test-webhook-secret-minimum-32-chars-5678';
@@ -280,5 +290,94 @@ describe('compliance headers & warmup limits', () => {
         new Date('2026-12-03T12:00:00Z'),
       ),
     ).toMatchObject({ dayIndex: 2, dailyLimit: 500, hourlyLimit: 100 });
+  });
+});
+
+describe('multi-sender SMTP accounts', () => {
+  const originalAuth = process.env.AUTH_SECRET;
+  const originalFrom = process.env.SMTP_FROM_EMAIL;
+  const originalAllowed = process.env.SMTP_ALLOWED_FROM;
+
+  beforeEach(() => {
+    process.env.AUTH_SECRET = TEST_SECRET;
+    process.env.SMTP_FROM_EMAIL = 'medtechinfo69@gmail.com';
+    process.env.SMTP_ALLOWED_FROM = 'contact@assurialis.fr, devis@assurialis.fr';
+  });
+
+  afterEach(() => {
+    process.env.AUTH_SECRET = originalAuth;
+    process.env.SMTP_FROM_EMAIL = originalFrom;
+    process.env.SMTP_ALLOWED_FROM = originalAllowed;
+  });
+
+  it('validates SMTP hosts safely and blocks internal/private targets', () => {
+    expect(isSafeSmtpHost('smtp.gmail.com')).toBe(true);
+    expect(isSafeSmtpHost('smtp-relay.brevo.com')).toBe(true);
+    expect(isSafeSmtpHost('ssl0.ovh.net')).toBe(true);
+    expect(isSafeSmtpHost('localhost')).toBe(false);
+    expect(isSafeSmtpHost('127.0.0.1')).toBe(false);
+    expect(isSafeSmtpHost('169.254.169.254')).toBe(false);
+    expect(isSafeSmtpHost('192.168.1.10')).toBe(false);
+    expect(isSafeSmtpHost('https://smtp.gmail.com')).toBe(false);
+    expect(isSafeSmtpHost('smtp.local')).toBe(false);
+  });
+
+  it('supports primary SMTP_FROM_EMAIL plus SMTP_ALLOWED_FROM allowlist', () => {
+    expect(isEmailAllowedByEnv('medtechinfo69@gmail.com')).toBe(true);
+    expect(isEmailAllowedByEnv('CONTACT@assurialis.fr')).toBe(true);
+    expect(isEmailAllowedByEnv('devis@assurialis.fr')).toBe(true);
+    expect(isEmailAllowedByEnv('unknown@example.com')).toBe(false);
+  });
+
+  it('detects consumer mailboxes and sanitizes header values', () => {
+    expect(isConsumerMailbox('smtp.gmail.com', 'medtechinfo69@gmail.com')).toBe(true);
+    expect(isConsumerMailbox('smtp-relay.brevo.com', 'contact@assurialis.fr')).toBe(false);
+    expect(sanitizeHeaderValue('Assurialis\r\nBcc: evil@x.com')).toBe('Assurialis  Bcc: evil@x.com');
+  });
+
+  it('encrypts/decrypts SMTP passwords and strips ciphertext from API responses', () => {
+    const encrypted = encryptSecret('sample-secret-value');
+    expect(encrypted).toMatch(/^v1\./);
+    expect(encrypted).not.toContain('sample-secret-value');
+    expect(decryptSecret(encrypted)).toBe('sample-secret-value');
+
+    const safe = toSafeSmtpAccount({
+      id: 'acc-1',
+      label: 'Gmail secondaire',
+      providerPreset: 'gmail',
+      host: 'smtp.gmail.com',
+      port: 465,
+      username: 'other@gmail.com',
+      encryptedPassword: encrypted,
+      fromEmail: 'other@gmail.com',
+      fromName: 'Assurialis',
+      replyTo: null,
+      dailyLimit: 400,
+      isDefault: false,
+      isEnabled: true,
+      lastTestedAt: null,
+      lastTestError: null,
+      createdAt: new Date('2026-12-15T10:00:00Z'),
+      updatedAt: new Date('2026-12-15T10:00:00Z'),
+    });
+    expect('encryptedPassword' in safe).toBe(false);
+    expect(safe.hasPassword).toBe(true);
+    expect(safe.isConsumer).toBe(true);
+  });
+
+  it('validates account payloads and formats SMTP auth errors cleanly', () => {
+    const ok = smtpAccountCreateSchema.safeParse({
+      label: 'Brevo Assurialis',
+      providerPreset: 'brevo',
+      host: 'smtp-relay.brevo.com',
+      port: 587,
+      username: 'smtp-user',
+      password: 'xsmtp-password',
+      fromEmail: 'contact@assurialis.fr',
+      fromName: 'Assurialis',
+      dailyLimit: 5000,
+    });
+    expect(ok.success).toBe(true);
+    expect(formatSmtpError(new Error('535-5.7.8 Username and Password not accepted'))).toContain('Authentification refusée');
   });
 });

@@ -30,6 +30,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     subject: campaign.subject,
     preheader: campaign.preheader ?? '',
     senderId: campaign.senderId,
+    smtpAccountId: campaign.smtpAccountId,
     templateId: campaign.templateId,
     templateName: campaign.templateName,
     audience: campaign.audience,
@@ -40,7 +41,10 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const sender = campaign.senderId
     ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })
     : null;
-  const readiness = campaignReadiness(sender);
+  const smtpAccount = campaign.smtpAccountId
+    ? await prisma.smtpAccount.findUnique({ where: { id: campaign.smtpAccountId } })
+    : null;
+  const readiness = campaignReadiness(sender, smtpAccount);
   if (!readiness.ready) {
     return NextResponse.json({
       error: 'L’envoi est verrouillé tant que la configuration SMTP, la file signée et l’identité vérifiée ne sont pas prêtes.',

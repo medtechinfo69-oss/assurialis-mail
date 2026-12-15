@@ -4,35 +4,70 @@ import { buildComplianceHeaders } from '@/lib/email/headers';
 import { renderCampaignEmail, type CampaignEmailContent } from '@/lib/email/campaign-render';
 import type { TemplateContact } from '@/lib/email/templates';
 import { deriveCampaignToken, getPublicAppOrigin, signTrackedLink } from '@/lib/campaign-security';
+import { isEmailAllowedByEnv, sanitizeHeaderValue } from '@/lib/email/smtp-accounts';
+
+export type CampaignSmtpTransport = {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  fromEmail: string;
+  fromName: string;
+  replyTo?: string | null;
+};
 
 export async function sendSmtpCampaignEmail({
   sender,
+  smtpTransport,
   to,
   contact,
   content,
   deliveryId,
   messageId,
 }: {
-  sender: SenderIdentity;
+  sender: SenderIdentity | null;
+  smtpTransport?: CampaignSmtpTransport | null;
   to: string;
   contact: TemplateContact;
   content: CampaignEmailContent;
   deliveryId: string;
   messageId: string;
 }) {
-  if ((process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase() !== 'smtp') {
-    throw new Error('MAIL_PROVIDER doit valoir smtp pour les campagnes. Aucun envoi SES n’est effectué.');
+  let host: string;
+  let port: number;
+  let user: string;
+  let password: string;
+  let fromEmail: string;
+  let fromNameRaw: string;
+  let replyTo: string | null | undefined;
+
+  if (smtpTransport) {
+    host = smtpTransport.host.trim();
+    port = smtpTransport.port;
+    user = smtpTransport.username.trim();
+    password = smtpTransport.password;
+    fromEmail = smtpTransport.fromEmail.trim().toLowerCase();
+    fromNameRaw = smtpTransport.fromName;
+    replyTo = smtpTransport.replyTo;
+  } else {
+    if ((process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase() !== 'smtp') {
+      throw new Error('MAIL_PROVIDER doit valoir smtp pour les campagnes. Aucun envoi SES n’est effectué.');
+    }
+    if (!sender) throw new Error('Aucune identité expéditeur sélectionnée.');
+    port = Number(process.env.SMTP_PORT);
+    host = process.env.SMTP_HOST?.trim() ?? '';
+    user = process.env.SMTP_USER?.trim() ?? '';
+    password = process.env.SMTP_PASSWORD ?? '';
+    if (!isEmailAllowedByEnv(sender.email)) {
+      throw new Error('L’adresse expéditeur doit figurer dans SMTP_FROM_EMAIL ou SMTP_ALLOWED_FROM.');
+    }
+    fromEmail = sender.email;
+    fromNameRaw = sender.displayName;
+    replyTo = sender.replyTo;
   }
-  const port = Number(process.env.SMTP_PORT);
-  const host = process.env.SMTP_HOST?.trim();
-  const user = process.env.SMTP_USER?.trim();
-  const password = process.env.SMTP_PASSWORD;
-  const configuredFrom = process.env.SMTP_FROM_EMAIL?.trim().toLowerCase();
+
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !password) {
     throw new Error('La configuration SMTP est incomplète.');
-  }
-  if (!configuredFrom || configuredFrom !== sender.email.toLowerCase()) {
-    throw new Error('SMTP_FROM_EMAIL doit correspondre à l’identité expéditeur vérifiée sélectionnée.');
   }
   const origin = getPublicAppOrigin();
   const unsubscribeToken = deriveCampaignToken('unsubscribe', deliveryId);
@@ -57,12 +92,12 @@ export async function sendSmtpCampaignEmail({
     },
   });
   const headers = buildComplianceHeaders({
-    replyTo: sender.replyTo,
+    replyTo,
     unsubscribeUrl: oneClickUnsubscribeUrl.toString(),
   });
-  const fromName = sender.displayName.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim();
+  const fromName = sanitizeHeaderValue(fromNameRaw);
   const message = new Message({
-    from: `${fromName} <${sender.email}>`,
+    from: `${fromName} <${fromEmail}>`,
     to,
     subject: render.subject,
     text: render.text,

@@ -17,6 +17,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
     where: { id },
     include: {
       sender: { select: { id: true, displayName: true, email: true, status: true } },
+      smtpAccount: { select: { id: true, label: true, fromName: true, fromEmail: true, host: true, isEnabled: true } },
       jobs: { orderBy: { sequence: 'desc' }, take: 5, select: { id: true, kind: true, status: true, runAt: true, lastError: true, completedAt: true } },
     },
   });
@@ -43,6 +44,12 @@ export async function GET(_request: Request, { params }: RouteContext) {
   return NextResponse.json({
     campaign: {
       ...campaign,
+      sender: campaign.sender ?? (campaign.smtpAccount ? {
+        id: campaign.smtpAccount.id,
+        displayName: campaign.smtpAccount.fromName,
+        email: campaign.smtpAccount.fromEmail,
+        status: campaign.smtpAccount.isEnabled ? 'VERIFIED' : 'DISABLED',
+      } : null),
       opens: eventStats._sum.openCount ?? 0,
       clicks: eventStats._sum.clickCount ?? 0,
       deliveryStatuses,
@@ -69,6 +76,10 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       const sender = await prisma.senderIdentity.findUnique({ where: { id: parsed.data.senderId }, select: { id: true } });
       if (!sender) return NextResponse.json({ error: 'L’identité expéditeur sélectionnée est introuvable.' }, { status: 422 });
     }
+    if (parsed.data.smtpAccountId) {
+      const account = await prisma.smtpAccount.findUnique({ where: { id: parsed.data.smtpAccountId }, select: { id: true } });
+      if (!account) return NextResponse.json({ error: 'Le compte SMTP sélectionné est introuvable.' }, { status: 422 });
+    }
     const campaign = await prisma.campaign.update({
       where: { id },
       data: {
@@ -76,6 +87,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
         subject: parsed.data.subject,
         preheader: parsed.data.preheader,
         senderId: parsed.data.senderId || null,
+        smtpAccountId: parsed.data.smtpAccountId || null,
         templateId: parsed.data.templateId || null,
         templateName: parsed.data.templateName || null,
         audience: parsed.data.audience as unknown as Prisma.InputJsonValue,

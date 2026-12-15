@@ -360,6 +360,8 @@ model Campaign {
   audience        Json?
   senderId        String?
   sender          SenderIdentity?    @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  smtpAccountId   String?
+  smtpAccount     SmtpAccount?       @relation(fields: [smtpAccountId], references: [id], onDelete: SetNull)
   status          CampaignStatus     @default(DRAFT)
   scheduledAt     DateTime?
   snapshotAt      DateTime?
@@ -379,7 +381,32 @@ model Campaign {
 
   @@index([status, scheduledAt])
   @@index([updatedAt])
+  @@index([smtpAccountId])
   @@map("campaigns")
+}
+
+model SmtpAccount {
+  id                String     @id @default(cuid())
+  label             String     @db.VarChar(100)
+  providerPreset    String     @default("custom") @db.VarChar(32)
+  host              String     @db.VarChar(255)
+  port              Int        @default(465)
+  username          String     @db.VarChar(320)
+  encryptedPassword String     @db.Text
+  fromEmail         String     @unique @db.VarChar(320)
+  fromName          String     @db.VarChar(120)
+  replyTo           String?    @db.VarChar(320)
+  dailyLimit        Int        @default(400)
+  isDefault         Boolean    @default(false)
+  isEnabled         Boolean    @default(true)
+  lastTestedAt      DateTime?
+  lastTestError     String?    @db.VarChar(400)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  campaigns         Campaign[]
+
+  @@index([isEnabled, isDefault])
+  @@map("smtp_accounts")
 }
 
 model CampaignDelivery {

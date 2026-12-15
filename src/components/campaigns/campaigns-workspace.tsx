@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown, ArrowLeft, ArrowUp, BarChart3, CalendarClock, Check, ChevronDown, CircleAlert,
@@ -32,6 +33,7 @@ type CampaignSummary = {
   templateName: string | null;
   audience: unknown;
   sender: { id: string; displayName: string; email: string; status: string } | null;
+  smtpAccountId?: string | null;
   status: string;
   scheduledAt: string | null;
   snapshotAt: string | null;
@@ -49,11 +51,23 @@ type CampaignSummary = {
   updatedAt: string;
 };
 
+type SmtpAccountOption = {
+  id: string;
+  label: string;
+  fromEmail: string;
+  fromName: string;
+  host: string;
+  dailyLimit: number;
+  isEnabled: boolean;
+  isConsumer: boolean;
+};
+
 type CampaignDraft = {
   name: string;
   subject: string;
   preheader: string;
   senderId: string;
+  smtpAccountId: string;
   templateId: string;
   templateName: string;
   audience: CampaignAudience;
@@ -63,6 +77,7 @@ type CampaignDraft = {
 type WorkspaceData = {
   campaigns: CampaignSummary[];
   senders: SenderOption[];
+  smtpAccounts: SmtpAccountOption[];
   templates: EmailTemplate[];
   lists: { id: string; name: string; memberCount: number }[];
   segments: { id: string; name: string }[];
@@ -174,8 +189,14 @@ export function CampaignsWorkspace() {
 
   const templates = useMemo(() => data?.templates?.length ? data.templates : BUILT_IN_TEMPLATES, [data]);
   const selectedSender = data?.senders.find((sender) => sender.id === draft?.senderId) ?? null;
+  const selectedSmtpAccount = data?.smtpAccounts?.find((account) => account.id === draft?.smtpAccountId) ?? null;
+  const baseQueueReady = (data?.readiness.checks ?? [])
+    .filter((check) => check.key === 'origin' || check.key === 'queue')
+    .every((check) => !check.required || check.ready);
   const globalChecks = (data?.readiness.checks ?? []).filter((check) => check.key !== 'sender' && check.key !== 'domain' && check.key !== 'from');
-  const canSend = globalChecks.filter((check) => check.required).every((check) => check.ready) && Boolean(selectedSender?.ready);
+  const canSend = selectedSmtpAccount
+    ? Boolean(selectedSmtpAccount.isEnabled && baseQueueReady)
+    : (globalChecks.filter((check) => check.required).every((check) => check.ready) && Boolean(selectedSender?.ready));
   const filteredCampaigns = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('fr');
     return (data?.campaigns ?? []).filter((campaign) => {
@@ -217,6 +238,7 @@ export function CampaignsWorkspace() {
       subject: template.subject,
       preheader: template.preheader,
       senderId: '',
+      smtpAccountId: data?.smtpAccounts?.find((a) => a.isEnabled)?.id ?? '',
       templateId: template.id,
       templateName: template.name,
       audience: { type: 'all' },
@@ -241,6 +263,7 @@ export function CampaignsWorkspace() {
           subject: item.subject ?? '',
           preheader: item.preheader ?? '',
           senderId: (item as CampaignDetail & { senderId?: string | null }).senderId ?? '',
+          smtpAccountId: (item as CampaignDetail & { smtpAccountId?: string | null }).smtpAccountId ?? '',
           templateId: item.templateId ?? '',
           templateName: item.templateName ?? '',
           audience: normalizeAudience(item.audience),
@@ -332,6 +355,7 @@ export function CampaignsWorkspace() {
       const body = {
         ...draft,
         senderId: draft.senderId || null,
+        smtpAccountId: draft.smtpAccountId || null,
         templateId: draft.templateId || null,
         templateName: draft.templateName || null,
       };
@@ -433,7 +457,63 @@ export function CampaignsWorkspace() {
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-template">Partir d’un modèle</label><div className="campaign-select-wrap"><select id="campaign-template" value={draft.templateId} onChange={(event) => selectTemplate(event.target.value)}><option value="">Contenu personnalisé</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.name} · {template.category}</option>)}</select><ChevronDown size={14} /></div></div>
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-subject">Objet de l’e-mail</label><input id="campaign-subject" required maxLength={255} value={draft.subject} onChange={(event) => updateDraft('subject', event.target.value)} /></div>
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-preheader">Pré-en-tête</label><input id="campaign-preheader" maxLength={255} value={draft.preheader} onChange={(event) => updateDraft('preheader', event.target.value)} placeholder="Courte phrase affichée après l’objet" /></div>
-                <div className="form-field campaign-field-wide"><label htmlFor="campaign-sender">Identité expéditeur</label><div className="campaign-select-wrap"><select id="campaign-sender" value={draft.senderId} onChange={(event) => updateDraft('senderId', event.target.value)}><option value="">Choisir une identité</option>{(data?.senders ?? []).map((sender) => <option key={sender.id} value={sender.id}>{sender.displayName} · {sender.email}{sender.ready ? '' : ' · à vérifier'}</option>)}</select><ChevronDown size={14} /></div>{selectedSender && <small className={selectedSender.ready ? 'campaign-field-help campaign-field-ok' : 'campaign-field-help'}>{selectedSender.ready ? `Expéditeur et domaine ${selectedSender.domain.domain} vérifiés.` : `Expéditeur ${selectedSender.status === 'VERIFIED' ? 'confirmé' : 'non confirmé'} · vérification SMTP du domaine requise.`}</small>}</div>
+                <div className="form-field campaign-field-wide">
+                  <label htmlFor="campaign-sender">Expéditeur (multi-comptes SMTP ou domaine vérifié)</label>
+                  <div className="campaign-select-wrap">
+                    <select
+                      id="campaign-sender"
+                      value={draft.smtpAccountId ? `smtp:${draft.smtpAccountId}` : (draft.senderId ? `sender:${draft.senderId}` : '')}
+                      onChange={(event) => {
+                        const val = event.target.value;
+                        if (val.startsWith('smtp:')) {
+                          setDraft((current) => current ? { ...current, smtpAccountId: val.slice(5), senderId: '' } : current);
+                        } else if (val.startsWith('sender:')) {
+                          setDraft((current) => current ? { ...current, senderId: val.slice(7), smtpAccountId: '' } : current);
+                        } else {
+                          setDraft((current) => current ? { ...current, senderId: '', smtpAccountId: '' } : current);
+                        }
+                      }}
+                    >
+                      <option value="">Choisir un expéditeur</option>
+                      {(data?.smtpAccounts?.length ?? 0) > 0 && (
+                        <optgroup label="Comptes SMTP directs">
+                          {(data?.smtpAccounts ?? []).map((account) => (
+                            <option key={account.id} value={`smtp:${account.id}`}>
+                              {account.fromName} · {account.fromEmail} ({account.label}){account.isEnabled ? '' : ' · désactivé'}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {(data?.senders?.length ?? 0) > 0 && (
+                        <optgroup label="Identités de domaines vérifiés">
+                          {(data?.senders ?? []).map((sender) => (
+                            <option key={sender.id} value={`sender:${sender.id}`}>
+                              {sender.displayName} · {sender.email}{sender.ready ? '' : ' · à vérifier'}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <ChevronDown size={14} />
+                  </div>
+                  {selectedSmtpAccount && (
+                    <small className={selectedSmtpAccount.isEnabled ? 'campaign-field-help campaign-field-ok' : 'campaign-field-help'}>
+                      {selectedSmtpAccount.isEnabled
+                        ? `Envoi direct via ${selectedSmtpAccount.host} (plafond ${selectedSmtpAccount.dailyLimit}/j)${selectedSmtpAccount.isConsumer ? ' · boîte personnelle.' : '.'}`
+                        : 'Ce compte SMTP est désactivé dans Paramètres.'}
+                    </small>
+                  )}
+                  {selectedSender && (
+                    <small className={selectedSender.ready ? 'campaign-field-help campaign-field-ok' : 'campaign-field-help'}>
+                      {selectedSender.ready ? `Expéditeur et domaine ${selectedSender.domain.domain} vérifiés.` : `Expéditeur ${selectedSender.status === 'VERIFIED' ? 'confirmé' : 'non confirmé'} · vérification SMTP du domaine requise.`}
+                    </small>
+                  )}
+                  {!selectedSender && !selectedSmtpAccount && (
+                    <small className="campaign-field-help">
+                      Ajoutez plusieurs adresses d’envoi (Gmail, Workspace, Brevo, OVH…) dans <Link href="/settings" style={{ color: '#0FA3B1', fontWeight: 700 }}>Paramètres</Link>.
+                    </small>
+                  )}
+                </div>
               </div>
             </section>
 

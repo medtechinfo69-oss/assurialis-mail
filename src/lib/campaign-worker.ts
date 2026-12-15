@@ -8,7 +8,8 @@ import { dispatchPendingCampaignJobs } from '@/lib/campaign-queue';
 import { deriveCampaignToken, getPublicAppOrigin, sha256Hex } from '@/lib/campaign-security';
 import { isDisposableEmail, isValidEmail, normalizeEmail } from '@/lib/contacts';
 import { emailTemplateBlockSchema } from '@/lib/email/template-validation';
-import { sendSmtpCampaignEmail } from '@/lib/email/send-campaign';
+import { sendSmtpCampaignEmail, type CampaignSmtpTransport } from '@/lib/email/send-campaign';
+import { decryptSecret } from '@/lib/security';
 import { getWarmupLimits } from '@/lib/deliverability/warmup';
 import type { EmailTemplateBlock } from '@/lib/email/templates';
 
@@ -360,15 +361,21 @@ async function sendCampaignBatch(job: CampaignJob) {
     await pauseForReadiness(job.campaignId, job.id, 'L’objet de la campagne est obligatoire.');
     return;
   }
-  if (!campaign.senderId) {
-    await pauseForReadiness(job.campaignId, job.id, 'Aucune identité expéditeur n’est sélectionnée.');
+  if (!campaign.senderId && !campaign.smtpAccountId) {
+    await pauseForReadiness(job.campaignId, job.id, 'Aucun expéditeur ou compte SMTP n’est sélectionné.');
     return;
   }
-  let sender = await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } });
-  let readiness = campaignReadiness(sender);
-  if (!readiness.ready || !sender) {
+
+  let sender = campaign.senderId
+    ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })
+    : null;
+  let smtpAccount = campaign.smtpAccountId
+    ? await prisma.smtpAccount.findUnique({ where: { id: campaign.smtpAccountId } })
+    : null;
+  let readiness = campaignReadiness(sender, smtpAccount);
+  if (!readiness.ready || (!sender && !smtpAccount)) {
     const reason = readiness.checks.filter((check) => check.required && !check.ready).map((check) => check.detail).join(' ')
-      || 'L’identité expéditeur est introuvable.';
+      || 'L’expéditeur sélectionné est introuvable.';
     await pauseForReadiness(job.campaignId, job.id, reason);
     return;
   }
@@ -438,14 +445,36 @@ async function sendCampaignBatch(job: CampaignJob) {
       break;
     }
 
-    sender = await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } });
-    readiness = campaignReadiness(sender);
-    if (!readiness.ready || !sender) {
+    sender = campaign.senderId
+      ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })
+      : null;
+    smtpAccount = campaign.smtpAccountId
+      ? await prisma.smtpAccount.findUnique({ where: { id: campaign.smtpAccountId } })
+      : null;
+    readiness = campaignReadiness(sender, smtpAccount);
+    if (!readiness.ready || (!sender && !smtpAccount)) {
       const reason = readiness.checks.filter((check) => check.required && !check.ready).map((check) => check.detail).join(' ')
-        || 'L’identité expéditeur est introuvable.';
+        || 'L’expéditeur sélectionné est introuvable.';
       await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });
       await pauseForReadiness(job.campaignId, job.id, reason);
       return;
+    }
+
+    // Enforce per-account daily cap when sending through a direct SMTP account.
+    if (smtpAccount) {
+      const dayStart = utcDayStart(new Date());
+      const sentToday = await prisma.campaignDelivery.count({
+        where: {
+          campaign: { smtpAccountId: smtpAccount.id },
+          status: { in: ['SENT', 'BOUNCED', 'COMPLAINED', 'UNSUBSCRIBED'] },
+          sentAt: { gte: dayStart },
+        },
+      });
+      if (sentToday >= smtpAccount.dailyLimit) {
+        await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });
+        delayedUntil = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+        break;
+      }
     }
 
     const slot = await reserveSendSlot();
@@ -453,6 +482,25 @@ async function sendCampaignBatch(job: CampaignJob) {
       await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });
       delayedUntil = slot.retryAt ?? new Date(Date.now() + 60_000);
       break;
+    }
+
+    let smtpTransport: CampaignSmtpTransport | null = null;
+    if (smtpAccount) {
+      try {
+        smtpTransport = {
+          host: smtpAccount.host,
+          port: smtpAccount.port,
+          username: smtpAccount.username,
+          password: decryptSecret(smtpAccount.encryptedPassword),
+          fromEmail: smtpAccount.fromEmail,
+          fromName: smtpAccount.fromName,
+          replyTo: smtpAccount.replyTo,
+        };
+      } catch {
+        await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });
+        await pauseForReadiness(job.campaignId, job.id, 'Impossible de déchiffrer le mot de passe SMTP. Réenregistrez ce compte dans Paramètres.');
+        return;
+      }
     }
 
     const messageId = candidate.messageId || `assurialis.${candidate.id}@${messageDomain}`;
@@ -463,6 +511,7 @@ async function sendCampaignBatch(job: CampaignJob) {
     try {
       await sendSmtpCampaignEmail({
         sender,
+        smtpTransport,
         to: normalizeEmail(freshContact.email),
         contact: { email: normalizeEmail(freshContact.email), prenom: freshContact.prenom, nom: freshContact.nom },
         content: { subject: campaign.subject, preheader: campaign.preheader ?? '', blocks },
