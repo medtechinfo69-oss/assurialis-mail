@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft, ArrowUp, ArrowDown, Check, ChevronDown, Copy, Eye, FileText,
@@ -301,7 +302,7 @@ export function EmailTemplatesWorkspace() {
     <div className="page-wrap templates-page">
       <div className="page-heading template-page-heading">
         <div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 3 · MODÈLES & CONTENU</div><h1>Une bibliothèque à votre image.</h1><p>Composez des e-mails clairs, personnalisez-les et vérifiez le rendu avant toute utilisation.</p></div>
-        <button type="button" className="button-primary" onClick={startNew}><Plus size={16} /> Nouveau modèle</button>
+        <div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Score anti-spam</Link><button type="button" className="button-primary" onClick={startNew}><Plus size={16} /> Nouveau modèle</button></div>
       </div>
 
       {!storageAvailable && <div className="template-storage-alert"><FileText size={16} /><span>{storageMessage || 'Les modèles intégrés sont consultables. L’enregistrement nécessite une base configurée et la migration Phase 3 appliquée.'}</span></div>}

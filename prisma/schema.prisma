@@ -89,6 +89,14 @@ enum CampaignRatePeriod {
   DAY
 }
 
+enum AutomationTrigger {
+  CONTACT_CREATED
+  OPENED_NO_CLICK
+  ENGAGEMENT_THRESHOLD
+  RENEWAL_ANNIVERSARY
+  INACTIVE_DAYS
+}
+
 enum DomainStatus {
   PENDING
   VERIFIED
@@ -407,6 +415,59 @@ model SmtpAccount {
 
   @@index([isEnabled, isDefault])
   @@map("smtp_accounts")
+}
+
+model AutomationWorkflow {
+  id          String            @id @default(cuid())
+  name        String            @db.VarChar(140)
+  description String            @default("") @db.VarChar(320)
+  trigger     AutomationTrigger
+  enabled     Boolean           @default(false)
+  delayHours  Int               @default(0)
+  threshold   Int               @default(70)
+  subject     String            @db.VarChar(255)
+  bodyText    String            @db.Text
+  listId      String?
+  totalRuns   Int               @default(0)
+  lastRunAt   DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([enabled, trigger])
+  @@map("automation_workflows")
+}
+
+model SignupForm {
+  id               String             @id @default(cuid())
+  slug             String             @unique @db.VarChar(80)
+  title            String             @db.VarChar(140)
+  description      String             @default("") @db.VarChar(400)
+  buttonLabel      String             @default("S’inscrire") @db.VarChar(60)
+  consentText      String             @db.VarChar(500)
+  successMessage   String             @default("Merci, votre inscription a bien été enregistrée.") @db.VarChar(300)
+  listId           String?
+  enabled          Boolean            @default(true)
+  submissionsCount Int                @default(0)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  submissions      SignupSubmission[]
+
+  @@index([enabled])
+  @@map("signup_forms")
+}
+
+model SignupSubmission {
+  id        String     @id @default(cuid())
+  formId    String
+  form      SignupForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  contactId String?
+  email     String     @db.VarChar(320)
+  prenom    String     @default("") @db.VarChar(120)
+  nom       String     @default("") @db.VarChar(120)
+  createdAt DateTime   @default(now())
+
+  @@index([formId, createdAt])
+  @@map("signup_submissions")
 }
 
 model CampaignDelivery {

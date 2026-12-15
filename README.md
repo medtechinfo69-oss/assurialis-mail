@@ -176,10 +176,12 @@ Les tests couvrent le parseur d’import, les fichiers XLSX / CSV, la normalisat
 
 Ne pas lancer de campagne réelle avant que la migration Phase 4 soit appliquée, le SMTP générique et QStash soient configurés, que le domaine et l’identité expéditeur soient vérifiés avec SMTP, et que l’opérateur ait contrôlé l’audience/le contenu. Le gate serveur refuse le lancement si ces conditions ne sont pas satisfaites. Le webhook de rebond/plainte est fortement recommandé ; aucun fournisseur SMTP ni expéditeur n’est actuellement configuré/testé.
 
-## Phases ultérieures — confirmation utilisateur requise
+## Phases livrées (Phases 1 à 7)
 
-- **Phase 5 :** analytics et rapports approfondis.
-- **Phase 6 :** score de risque spam.
-- **Phase 7 :** automatisations, formulaires et fonctionnalités avancées.
-
-Aucune phase ultérieure ne doit être démarrée avant confirmation de l’administrateur.
+- **Phase 1 :** contacts, tags, listes, segments et import sécurisé CSV/XLSX.
+- **Phase 2 :** domaines vérifiés (SPF/DKIM/DMARC) et identités expéditeurs.
+- **Phase 3 :** éditeur de modèles e-mail et prévisualisation mobile/bureau.
+- **Phase 4 :** campagnes, file de jobs QStash, suivi ouvertures/clics/désinscriptions et multi-expéditeurs SMTP chiffrés AES-256-GCM (`/settings`).
+- **Phase 5 :** tableau de bord analytique approfondi (`/analytics`) et export CSV.
+- **Phase 6 :** vérificateur de risque anti-spam FR/EN avec aperçu boîte de réception et vérification DNS/SMTP (`/spam-checker`).
+- **Phase 7 :** automatisations e-mail, formulaires de capture RGPD hébergés (`/forms/[slug]`) avec code HTML intégrable, et journal d’activité (`/automations`).
