@@ -19,40 +19,29 @@ type Stats = {
   complained: number;
   flagged: number;
   hotLeads: number;
-  domainCount?: number;
-  verifiedDomainCount?: number;
   campaignCount?: number;
+  smtpCount?: number;
+  dailyCapacity?: number;
   latestImport: null | { id: string; originalName: string; status: string; totalRows: number; processedRows: number; createdAt: string };
 };
 
 const initialStats: Stats = {
   total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0,
-  flagged: 0, hotLeads: 0, domainCount: 0, verifiedDomainCount: 0, campaignCount: 0, latestImport: null,
+  flagged: 0, hotLeads: 0, campaignCount: 0, smtpCount: 0, dailyCapacity: 0, latestImport: null,
 };
 
 export function DashboardClient() {
   const [stats, setStats] = useState<Stats>(initialStats);
-  const [smtpSummary, setSmtpSummary] = useState<{ count: number; capacity: number }>({ count: 0, capacity: 0 });
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    fetch('/api/contacts/stats')
+    fetch('/api/contacts/stats', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : Promise.reject()))
       .then(setStats)
       .catch(() => {})
       .finally(() => setLoading(false));
-    fetch('/api/settings/smtp')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload) => {
-        if (!payload) return;
-        const enabled = (Array.isArray(payload.accounts) ? payload.accounts : []).filter((a: { isEnabled?: boolean }) => a.isEnabled);
-        const envReady = Boolean(payload.envStatus?.smtpReady);
-        const envEmail = payload.envStatus?.fromEmail;
-        const envExtra = envReady && !enabled.some((a: { fromEmail?: string }) => a.fromEmail === envEmail) ? 1 : 0;
-        const cap = enabled.reduce((s: number, a: { dailyLimit?: number }) => s + (Number(a.dailyLimit) || 0), 0) + (envExtra ? 400 : 0);
-        setSmtpSummary({ count: enabled.length + envExtra, capacity: cap });
-      })
-      .catch(() => {});
   }, []);
+
+  const smtpSummary = { count: stats.smtpCount ?? 0, capacity: stats.dailyCapacity ?? 0 };
 
   const hasContacts = stats.total > 0;
   const hasSmtp = smtpSummary.count > 0;

@@ -52,8 +52,11 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         data.tags = { create: tags.map((tag) => ({ tag: { connect: { id: tag.id } } })) };
       }
       if (body.listIds !== undefined) {
+        const uniqueListIds = Array.from(new Set(body.listIds.map((l) => l.trim()).filter(Boolean)));
         await tx.contactListMember.deleteMany({ where: { contactId: id } });
-        data.lists = { create: body.listIds.map((listId) => ({ list: { connect: { id: listId } } })) };
+        if (uniqueListIds.length) {
+          data.lists = { create: uniqueListIds.map((listId) => ({ list: { connect: { id: listId } } })) };
+        }
       }
       return tx.contact.update({
         where: { id: id }, data,

@@ -410,7 +410,7 @@ export function AnalyticsWorkspace() {
           </p>
           <div className="empty-actions">
             <Link href="/campaigns" className="button-primary"><Send size={14} /> Préparer une campagne</Link>
-            <Link href="/domains" className="button-secondary">Vérifier mes domaines</Link>
+            <Link href="/settings" className="button-secondary">Comptes d’envoi</Link>
           </div>
         </section>
       ) : null}

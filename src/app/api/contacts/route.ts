@@ -90,13 +90,19 @@ export async function POST(request: NextRequest) {
           isRoleAddress: isRoleAddress(email),
           mxStatus: 'NOT_CHECKED',
           tags: { create: tags.map((tag) => ({ tag: { connect: { id: tag.id } } })) },
-          lists: { create: body.listIds.map((listId) => ({ list: { connect: { id: listId } } })) },
+          lists: { create: Array.from(new Set(body.listIds.map((l) => l.trim()).filter(Boolean))).map((listId) => ({ list: { connect: { id: listId } } })) },
         },
-        include: { tags: { include: { tag: true } } },
+        include: { tags: { include: { tag: true } }, lists: { include: { list: true } } },
       });
     });
     await prisma.activityLog.create({ data: { actor: user.email, action: 'contact.created', entity: 'Contact', entityId: contact.id } });
-    return NextResponse.json({ contact: { ...contact, tags: contact.tags.map(({ tag }) => tag) } }, { status: 201 });
+    return NextResponse.json({
+      contact: {
+        ...contact,
+        tags: contact.tags.map(({ tag }) => tag),
+        lists: contact.lists.map(({ list }) => list),
+      },
+    }, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return NextResponse.json({ error: 'Cette adresse e-mail existe déjà dans vos contacts.' }, { status: 409 });
