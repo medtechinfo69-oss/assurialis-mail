@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret } from '@/lib/security';
 import { formatSmtpError, isSmtpAuthOrConnectError, sendTestSmtpEmail, toSafeSmtpAccount } from '@/lib/email/smtp-accounts';
+import { resolveVpnProxyForAccount } from '@/lib/network/vpn-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,6 +33,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   const now = new Date();
   try {
+    const { proxy, decision } = await resolveVpnProxyForAccount({
+      fromEmail: account.fromEmail,
+      host: account.host,
+      providerPreset: account.providerPreset,
+      vpnMode: (account as { vpnMode?: string }).vpnMode ?? 'auto',
+    });
     await sendTestSmtpEmail({
       host: account.host,
       port: account.port,
@@ -41,6 +48,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       fromName: account.fromName,
       replyTo: account.replyTo,
       to,
+      proxy,
     });
     const updated = await prisma.smtpAccount.update({
       where: { id },
@@ -49,7 +57,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     return NextResponse.json({
       ok: true,
       to,
-      message: `E-mail de test envoyé à ${to}. Compte vérifié et actif.`,
+      routedViaProxy: Boolean(proxy),
+      routingReason: decision.reason,
+      message: `E-mail de test envoyé à ${to}${proxy ? ' (via VPN / Proxy)' : ' (connexion directe)'}. Compte vérifié et actif.`,
       account: toSafeSmtpAccount(updated),
     });
   } catch (error) {

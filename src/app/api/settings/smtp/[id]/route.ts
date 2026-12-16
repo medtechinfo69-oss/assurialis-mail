@@ -9,6 +9,7 @@ import {
   toSafeSmtpAccount,
   verifySmtpCredentials,
 } from '@/lib/email/smtp-accounts';
+import { resolveVpnProxyForAccount } from '@/lib/network/vpn-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,6 +53,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
   if (data.replyTo !== undefined) updateData.replyTo = data.replyTo || null;
   if (data.dailyLimit !== undefined) updateData.dailyLimit = data.dailyLimit;
   if (data.isDefault !== undefined) updateData.isDefault = data.isDefault;
+  if (data.vpnMode !== undefined) (updateData as Record<string, unknown>).vpnMode = data.vpnMode;
 
   const wantsActive = Boolean(data.verifyAndActivate || data.isEnabled === true);
   let verified = false;
@@ -63,6 +65,9 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     const targetHost = data.host ?? existing.host;
     const targetPort = data.port ?? existing.port;
     const targetUser = data.username ?? existing.username;
+    const targetFromEmail = data.fromEmail ?? existing.fromEmail;
+    const targetPreset = data.providerPreset ?? existing.providerPreset;
+    const targetVpnMode = data.vpnMode ?? ((existing as { vpnMode?: string }).vpnMode ?? 'auto');
     let targetPassword: string;
     try {
       targetPassword = newPassword ?? decryptSecret(existing.encryptedPassword);
@@ -74,11 +79,18 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     }
     const now = new Date();
     try {
+      const { proxy } = await resolveVpnProxyForAccount({
+        fromEmail: targetFromEmail,
+        host: targetHost,
+        providerPreset: targetPreset,
+        vpnMode: targetVpnMode,
+      });
       const check = await verifySmtpCredentials({
         host: targetHost,
         port: targetPort,
         username: targetUser,
         password: targetPassword,
+        proxy,
         timeoutMs: 10_000,
       });
       verified = true;

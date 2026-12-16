@@ -40,12 +40,17 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SafeSmtpAccount, SmtpPreset, SmtpPresetKey } from '@/lib/email/smtp-accounts';
+import { VpnProxyStudio } from '@/components/settings/vpn-proxy-studio';
 
 type IpCheckResponse = {
   checkedAt: string;
   serverRegion: string;
   outboundIp: string | null;
   ipSource: string | null;
+  vpnEnabled?: boolean;
+  vpnExitIp?: string | null;
+  vpnLatencyMs?: number | null;
+  vpnError?: string | null;
   envSmtpHost: string | null;
   envFromEmail: string | null;
   activeRelays: Array<{
@@ -56,6 +61,7 @@ type IpCheckResponse = {
     port: number;
     preset: string;
     senderIpOwner: string;
+    vpnDecision?: { useVpn: boolean; reason: string; badge: 'vpn' | 'direct_excluded' | 'direct_off' };
   }>;
   vpnSupportedOnServerless: boolean;
   note: string;
@@ -157,6 +163,7 @@ type AccountForm = {
   dailyLimit: number;
   isDefault: boolean;
   isEnabled: boolean;
+  vpnMode: 'auto' | 'always' | 'never';
 };
 
 const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }> = {
@@ -369,6 +376,7 @@ function defaultForm(preset?: SmtpPreset): AccountForm {
     dailyLimit: preset?.dailyLimit ?? 400,
     isDefault: false,
     isEnabled: false,
+    vpnMode: 'auto',
   };
 }
 
@@ -548,6 +556,28 @@ export function SettingsWorkspace() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [modalOpen, saving]);
 
+  async function updateAccountVpnMode(account: SafeSmtpAccount, vpnMode: 'auto' | 'always' | 'never') {
+    try {
+      const res = await fetch(`/api/settings/smtp/${account.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ vpnMode }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Mise à jour impossible.');
+      toast.success(
+        vpnMode === 'always'
+          ? `${account.fromEmail} forcé via VPN / Proxy`
+          : vpnMode === 'never'
+            ? `${account.fromEmail} exclu du VPN (Direct)`
+            : `${account.fromEmail} en routage intelligent (Auto)`,
+      );
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erreur de routage VPN.');
+    }
+  }
+
   function openCreate(presetKey: SmtpPresetKey = 'gmail') {
     const preset = data?.presets.find((p) => p.key === presetKey);
     setEditingId(null);
@@ -576,6 +606,7 @@ export function SettingsWorkspace() {
       dailyLimit: account.dailyLimit,
       isDefault: account.isDefault,
       isEnabled: account.isEnabled,
+      vpnMode: account.vpnMode ?? 'auto',
     });
     if (account.lastTestError) {
       setVerifyState({ status: 'error', message: account.lastTestError });
@@ -637,6 +668,7 @@ export function SettingsWorkspace() {
             label: form.label,
             dailyLimit: Number(form.dailyLimit),
             replyTo: form.replyTo,
+            vpnMode: form.vpnMode,
             verifyAndActivate: true,
           }),
         });
@@ -671,6 +703,8 @@ export function SettingsWorkspace() {
           port: Number(form.port),
           username: cleanUser,
           password: normalizedPw,
+          fromEmail: form.fromEmail,
+          vpnMode: form.vpnMode,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -729,6 +763,7 @@ export function SettingsWorkspace() {
             dailyLimit: Number(form.dailyLimit),
             isDefault: form.isDefault,
             isEnabled: verifyAndActivate ? true : false,
+            vpnMode: form.vpnMode,
             verifyAndActivate,
           }
         : {
@@ -739,6 +774,7 @@ export function SettingsWorkspace() {
             dailyLimit: Number(form.dailyLimit),
             password: normalizedPw,
             isEnabled: false,
+            vpnMode: form.vpnMode,
             verifyAndActivate,
           };
       const res = await fetch(editingId ? `/api/settings/smtp/${editingId}` : '/api/settings/smtp', {
@@ -1078,6 +1114,17 @@ export function SettingsWorkspace() {
                     </small>
                   </div>
                   <div className="settings-account-actions">
+                    <select
+                      className="smtp-vpn-inline-select"
+                      aria-label={`Routage VPN pour ${account.fromEmail}`}
+                      value={account.vpnMode ?? 'auto'}
+                      onChange={(e) => void updateAccountVpnMode(account, e.target.value as 'auto' | 'always' | 'never')}
+                      title="Définit si ce compte utilise le VPN / Proxy API quand celui-ci est actif"
+                    >
+                      <option value="auto">VPN : Auto</option>
+                      <option value="always">VPN : Toujours</option>
+                      <option value="never">VPN : Direct</option>
+                    </select>
                     {account.isEnabled ? (
                       <button
                         type="button"
@@ -1160,17 +1207,30 @@ export function SettingsWorkspace() {
         <div className="ip-honest-banner">
           <AlertTriangle size={16} />
           <div>
-            <strong>Pourquoi il n’y a pas de « bouton VPN » fictif :</strong> Vercel serverless ({ipCheck?.serverRegion || 'cdg1'}) ne permet pas de monter un tunnel WireGuard/OpenVPN système, et avec Gmail SMTP le destinataire voit toujours l’IP de Google (jamais une clé API VPN grand public). La seule façon fiable et sécurisée de changer votre IP d’envoi réelle est d’ajouter un <strong>relais SMTP</strong> ou une <strong>IP dédiée</strong> ci-dessous.
+            <strong>Transparence technique ({ipCheck?.serverRegion || 'cdg1'}) :</strong> Les fonctions serverless Vercel ne montent pas d’interface WireGuard OS globale, mais Assurialis route vos connexions SMTP non exclues via un <strong>tunnel SOCKS5 / HTTP CONNECT ou passerelle API Token</strong> configuré ci-dessous — en laissant <strong>Gmail, Outlook, Yahoo et iCloud</strong> en connexion directe pour éviter tout blocage de sécurité.
           </div>
         </div>
 
         {ipCheck && (
           <div className="ip-live-result">
-            <div className="ip-live-grid">
+            <div className="ip-live-grid ip-live-grid-4">
               <div>
-                <span>IP publique serveur</span>
+                <span>IP publique directe</span>
                 <strong className="live-tabular">{ipCheck.outboundIp || 'Indisponible'}</strong>
-                <small>{ipCheck.ipSource ? `Source : ${ipCheck.ipSource}` : 'Hors ligne / bloqué'}</small>
+                <small>{ipCheck.ipSource ? `Vercel ${ipCheck.serverRegion} (${ipCheck.ipSource})` : 'Hors ligne / bloqué'}</small>
+              </div>
+              <div>
+                <span>IP sortie VPN / Proxy</span>
+                <strong className="live-tabular">
+                  {ipCheck.vpnEnabled
+                    ? (ipCheck.vpnExitIp || 'Non résolue')
+                    : 'VPN inactif'}
+                </strong>
+                <small>
+                  {ipCheck.vpnEnabled
+                    ? (ipCheck.vpnError || (ipCheck.vpnLatencyMs ? `Latence tunnel : ${ipCheck.vpnLatencyMs} ms` : 'Tunnel actif'))
+                    : 'Activez le panneau ci-dessous'}
+                </small>
               </div>
               <div>
                 <span>Région Vercel</span>
@@ -1185,18 +1245,26 @@ export function SettingsWorkspace() {
             </div>
             {ipCheck.activeRelays.length > 0 && (
               <div className="ip-relay-owners">
-                <div className="ip-relay-owners-title">IP vue par les destinataires pour vos comptes actifs :</div>
+                <div className="ip-relay-owners-title">Routage et IP vue par les destinataires pour vos comptes actifs :</div>
                 {ipCheck.activeRelays.map((r) => (
                   <div key={r.id} className="ip-relay-owner-row">
                     <strong>{r.fromEmail}</strong>
                     <span>{r.host}:{r.port}</span>
-                    <em>{r.senderIpOwner}</em>
+                    <em>
+                      {r.vpnDecision?.badge === 'vpn' ? '[Via VPN / Proxy] ' : r.vpnDecision?.badge === 'direct_excluded' ? '[Direct · exclu] ' : ''}
+                      {r.senderIpOwner}
+                    </em>
                   </div>
                 ))}
               </div>
             )}
           </div>
         )}
+
+        <VpnProxyStudio
+          accounts={data?.accounts ?? []}
+          onVpnChanged={() => void checkServerIp()}
+        />
 
         <div className="ip-options-grid">
           <div className="ip-option-card">
@@ -1242,75 +1310,6 @@ export function SettingsWorkspace() {
           </div>
         </div>
 
-        <div className="free-vpn-panel">
-          <div className="free-vpn-head">
-            <div>
-              <span className="eyebrow text-teal">VOTRE POSTE DE TRAVAIL · VPN GRATUITS</span>
-              <h3>VPN gratuits à activer pendant que vous travaillez</h3>
-              <p>
-                Ces applications se lancent en 1 clic sur Windows, macOS, Android ou iOS pour protéger <strong>votre connexion personnelle</strong>.{' '}
-                <strong>Important :</strong> ne les utilisez <strong>pas</strong> pour envoyer des campagnes massives — leurs IP partagées sont souvent blacklistées (Gmail/Outlook filtrent en spam).
-              </p>
-            </div>
-          </div>
-          <div className="free-vpn-grid">
-            {[
-              {
-                name: 'Proton VPN Free',
-                quota: 'Illimité · Sans pub',
-                note: 'Meilleur choix gratuit. No-log audité, kill switch, 10 pays (sélection auto), 1 appareil.',
-                url: 'https://protonvpn.com/free-vpn',
-                tag: 'RECOMMANDÉ',
-              },
-              {
-                name: 'Cloudflare WARP (1.1.1.1)',
-                quota: 'Illimité · Sans compte',
-                note: 'Ultra-rapide et gratuit pour chiffrer votre trafic vers le serveur Cloudflare le plus proche (ne change pas de pays).',
-                url: 'https://one.one.one.one/',
-                tag: 'RAPIDE',
-              },
-              {
-                name: 'Windscribe Free',
-                quota: '10 Go/mois (e-mail vérifié)',
-                note: '10 pays au choix (FR, DE, CH, US…), appareils illimités, bloqueur DNS R.O.B.E.R.T.',
-                url: 'https://windscribe.com/',
-                tag: 'CHOIX DU PAYS',
-              },
-              {
-                name: 'hide.me Free',
-                quota: 'Illimité · Sans inscription',
-                note: '8 emplacements au choix (FR, DE, NL, UK, US…), sans pub, débit bridé en heure de pointe.',
-                url: 'https://hide.me/en/free-vpn/',
-                tag: 'SANS COMPTE',
-              },
-              {
-                name: 'PrivadoVPN Free',
-                quota: '10 Go / 30 jours',
-                note: 'Basé en Suisse, 10+ pays au choix (FR, CH, DE, UK, US…), WireGuard/OpenVPN, puis 1 Mbps.',
-                url: 'https://privadovpn.com/',
-                tag: 'SUISSE',
-              },
-            ].map((vpn) => (
-              <a
-                key={vpn.name}
-                href={vpn.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="free-vpn-card"
-              >
-                <div className="free-vpn-card-top">
-                  <strong>{vpn.name}</strong>
-                  <span className="free-vpn-tag">{vpn.tag}</span>
-                </div>
-                <div className="free-vpn-quota">{vpn.quota}</div>
-                <p>{vpn.note}</p>
-                <span className="free-vpn-link">
-                  Ouvrir le site officiel <ExternalLink size={12} />
-                </span>
-              </a>
-            ))}
-          </div>
-        </div>
       </section>
 
       {/* Admin Login Email, Username & Password Management */}
@@ -1988,9 +1987,21 @@ export function SettingsWorkspace() {
                           <label htmlFor="smtp-reply-to">E-mail de réponse (optionnel)</label>
                           <input id="smtp-reply-to" type="email" value={form.replyTo} onChange={(e) => setForm({ ...form, replyTo: e.target.value })} placeholder="Même adresse si vide" />
                         </div>
-                        <div className="form-field smtp-field-full">
+                        <div className="form-field">
                           <label htmlFor="smtp-limit">Limite quotidienne d’envoi</label>
                           <input id="smtp-limit" type="number" min={1} max={500000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="smtp-vpn-mode">Routage VPN / Proxy conditionnel</label>
+                          <select
+                            id="smtp-vpn-mode"
+                            value={form.vpnMode}
+                            onChange={(e) => setForm({ ...form, vpnMode: e.target.value as 'auto' | 'always' | 'never' })}
+                          >
+                            <option value="auto">Auto (Gmail/Outlook directs, autres via VPN)</option>
+                            <option value="always">Toujours utiliser le VPN / Proxy</option>
+                            <option value="never">Jamais (toujours connexion directe)</option>
+                          </select>
                         </div>
                       </div>
                     )}
