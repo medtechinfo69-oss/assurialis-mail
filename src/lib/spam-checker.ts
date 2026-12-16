@@ -333,7 +333,7 @@ export function analyzeSpamRisk(input: SpamAnalysisInput): SpamAnalysisResult {
     push({
       id: 'dns-auth', category: 'Authentification', label: 'Aucun compte d’envoi actif détecté',
       status: 'warn', impact: -6,
-      detail: 'Ajoutez au moins une adresse Gmail, Outlook, Yahoo ou Brevo dans « Comptes d’envoi ».',
+      detail: 'Ajoutez au moins une adresse Gmail, Outlook, Yahoo, Mailjet ou Amazon SES dans « Comptes d’envoi ».',
       suggestion: 'Ouvrez « Comptes d’envoi » pour connecter votre adresse d’expédition.',
     });
   }

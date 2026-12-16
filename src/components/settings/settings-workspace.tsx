@@ -191,15 +191,63 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
       'Générez un mot de passe d’application puis collez-le ci-dessous.',
     ],
   },
-  brevo: {
-    short: 'B',
-    color: '#0b996e',
-    bg: '#e3f7f0',
-    helpUrl: 'https://app.brevo.com/settings/keys/smtp',
-    helpLabel: 'Clés SMTP Brevo',
+  mailjet: {
+    short: 'MJ',
+    color: '#6d28d9',
+    bg: '#f2ecfe',
+    helpUrl: 'https://app.mailjet.com/account/apikeys',
+    helpLabel: 'Clés API / SMTP Mailjet',
     steps: [
-      'Créez une clé SMTP gratuite sur Brevo (jusqu’à 300 e-mails/j gratuits, plus ensuite).',
-      'Copiez l’identifiant SMTP et la clé SMTP dans « Options avancées ».',
+      'Créez un compte gratuit Mailjet (6 000 e-mails/mois, 200/j, 1 000 contacts, hébergement UE).',
+      'Copiez votre clé API (identifiant SMTP) et votre clé secrète (mot de passe SMTP).',
+      'Validez votre domaine ou adresse expéditeur dans Mailjet → Expéditeurs & Domaines.',
+    ],
+  },
+  mailtrap: {
+    short: 'MT',
+    color: '#047857',
+    bg: '#e6f7f0',
+    helpUrl: 'https://mailtrap.io/sending/domains',
+    helpLabel: 'Ouvrir Mailtrap Sending',
+    steps: [
+      'Gratuit permanent : 4 000 e-mails/mois (150/j, 1 domaine vérifié).',
+      'Créez un domaine dans Email Sending → SMTP / API Credentials puis copiez login & mot de passe.',
+    ],
+  },
+  zeptomail: {
+    short: 'ZM',
+    color: '#b91c1c',
+    bg: '#feecec',
+    helpUrl: 'https://www.zoho.com/zeptomail/',
+    helpLabel: 'Console Zoho ZeptoMail',
+    steps: [
+      '1er crédit gratuit : 10 000 e-mails (valable 1 mois), puis $2,50 / 10 000.',
+      'Réservé aux e-mails transactionnels (marketing interdit par Zoho).',
+      'Utilisez smtp.zeptomail.eu (région UE) sur le port 587 avec vos identifiants Mail Agent.',
+    ],
+  },
+  scaleway: {
+    short: 'SW',
+    color: '#4f0599',
+    bg: '#f2e8fc',
+    helpUrl: 'https://console.scaleway.com/transactional-email/overview',
+    helpLabel: 'Scaleway TEM (France / UE)',
+    steps: [
+      'Cloud français souverain (RGPD). 300 e-mails/mois gratuits puis €0,25 / 1 000.',
+      'Réservé aux envois transactionnels (marketing interdit par les CGU).',
+      'Créez une clé API dédiée avec permission TransactionalEmail puis renseignez-la en mot de passe.',
+    ],
+  },
+  selfhosted: {
+    short: 'VP',
+    color: '#0f172a',
+    bg: '#e8eef5',
+    helpUrl: 'https://docs.postalserver.io/',
+    helpLabel: 'Documentation Postal (open-source)',
+    steps: [
+      'Prenez un VPS à bas prix (OVHcloud port 25 ouvert dès ~$4,54–$8,50/m, Contabo, ou Hetzner après 1 mois).',
+      'Installez Postal, Mailcow ou Postfix (gratuits, open-source) + SSL Let’s Encrypt.',
+      'Configurez PTR (reverse DNS), SPF, DKIM et DMARC, puis faites un warm-up progressif (2 à 4 semaines).',
     ],
   },
   workspace: {
@@ -487,7 +535,8 @@ export function SettingsWorkspace() {
   }
 
   function openEdit(account: SafeSmtpAccount) {
-    const presetKey = (account.providerPreset as SmtpPresetKey) || 'custom';
+    const rawKey = (account.providerPreset as SmtpPresetKey) || 'custom';
+    const presetKey: SmtpPresetKey = rawKey in PROVIDER_META ? rawKey : 'custom';
     setEditingId(account.id);
     setForm({
       label: account.label,
@@ -746,7 +795,7 @@ export function SettingsWorkspace() {
         <div>
           <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI & SÉCURITÉ</div>
           <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
-          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo ou Brevo sans aucun domaine requis, et gérez vos identifiants de connexion.</p>
+          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, SendGrid, Mailgun, VPS Postal), et gérez vos identifiants.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
@@ -865,16 +914,18 @@ export function SettingsWorkspace() {
           <div className="settings-empty-pro">
             <div className="settings-empty-icon"><MailPlus size={26} /></div>
             <h3>Ajoutez vos boîtes d’envoi pour multiplier votre volume</h3>
-            <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez 2 ou 3 boîtes Gmail, Outlook, Yahoo ou Brevo : la rotation automatique répartira vos campagnes.</p>
+            <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez Gmail, Mailjet (6 000/m gratuits) ou un relais haut volume : la rotation automatique répartira vos campagnes.</p>
             <div className="settings-provider-grid-sm">
-              {(['gmail', 'brevo', 'ses', 'sendgrid', 'mailgun', 'smtp2go'] as SmtpPresetKey[]).map((key) => {
+              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'sendgrid', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
                 const labelMap: Partial<Record<SmtpPresetKey, string>> = {
                   gmail: 'Gmail',
-                  brevo: 'Brevo',
+                  mailjet: 'Mailjet',
+                  mailtrap: 'Mailtrap',
                   ses: 'Amazon SES',
                   sendgrid: 'SendGrid',
                   mailgun: 'Mailgun EU',
                   smtp2go: 'SMTP2GO',
+                  selfhosted: 'VPS Postal',
                 };
                 return (
                   <button key={key} type="button" className="provider-quick-btn" onClick={() => openCreate(key)}>
@@ -948,27 +999,27 @@ export function SettingsWorkspace() {
 
         <div className="ip-options-grid">
           <div className="ip-option-card">
-            <div className="ip-option-badge is-free">GRATUIT</div>
-            <h3>Brevo SMTP Relay</h3>
-            <p>Change l’IP d’envoi (pool mutualisé distinct de Gmail) sans abonnement. Idéal pour démarrer proprement.</p>
+            <div className="ip-option-badge is-free">GRATUIT PERMANENT</div>
+            <h3>Mailjet SMTP Relay</h3>
+            <p>Meilleur quota gratuit mensuel permanent avec relais SMTP et API inclus. Change l’IP d’envoi (UE/RGPD) sans carte bancaire.</p>
             <ul>
-              <li>300 e-mails / jour gratuits</li>
-              <li>Hôte : <code>smtp-relay.brevo.com:587</code></li>
-              <li>Clé API SMTP directement compatible</li>
+              <li>6 000 e-mails / mois (200 / jour)</li>
+              <li>Hôte : <code>in-v3.mailjet.com:587</code></li>
+              <li>1 000 contacts + API / SMTP inclus</li>
             </ul>
-            <button type="button" className="button-secondary" onClick={() => openCreate('brevo')}>
-              <Plus size={14} /> Connecter Brevo
+            <button type="button" className="button-secondary" onClick={() => openCreate('mailjet')}>
+              <Plus size={14} /> Connecter Mailjet
             </button>
           </div>
 
           <div className="ip-option-card is-recommended">
-            <div className="ip-option-badge is-paid">PAYANT · IP DÉDIÉE</div>
+            <div className="ip-option-badge is-paid">MEILLEUR PRIX · 50K+/J</div>
             <h3>Amazon SES + IP Dédiée</h3>
-            <p>Votre propre adresse IP dédiée réservée à Assurialis avec réputation isolée et coûts très faibles.</p>
+            <p>Le relais géré le moins cher du marché pour 50 000+ e-mails/jour (~$150/m pour 1,5 M) avec réputation isolée.</p>
             <ul>
-              <li>$0.10–$0.16 / 1 000 e-mails</li>
-              <li>IP dédiée dès $24.95/mois (ou gérée $15/m)</li>
-              <li>Haute délivrabilité B2B / assurance</li>
+              <li>$0,10–$0,16 / 1 000 e-mails</li>
+              <li>IP dédiée standard dès $24,95/mois</li>
+              <li>Sandbox 200/j à lever dans la console AWS</li>
             </ul>
             <button type="button" className="button-primary" onClick={() => openCreate('ses')}>
               <Plus size={14} /> Connecter Amazon SES
@@ -976,17 +1027,87 @@ export function SettingsWorkspace() {
           </div>
 
           <div className="ip-option-card">
-            <div className="ip-option-badge is-alt">MULTI-RELAIS / API</div>
-            <h3>Resend · Mailgun · Postmark</h3>
-            <p>Ajoutez n’importe quel autre relais SMTP professionnel et laissez la rotation automatique répartir vos envois.</p>
+            <div className="ip-option-badge is-alt">ULTRA-ÉCO · SELF-HOSTED</div>
+            <h3>VPS Postal / Postfix</h3>
+            <p>Votre propre serveur d’envoi open-source sur un VPS à bas prix — aucun abonnement SaaS par e-mail.</p>
             <ul>
-              <li>Resend gratuit : 100/jour (3 000/mois)</li>
-              <li>Rotation automatique multi-comptes active</li>
-              <li>SPF / DKIM / DMARC pris en charge</li>
+              <li>OVHcloud VPS (port 25 ouvert dès ~$4,54–$8,50/m)</li>
+              <li>Postal / Mailcow / Postfix (100% gratuits)</li>
+              <li>PTR + SPF/DKIM/DMARC + warm-up 2–4 sem.</li>
             </ul>
-            <button type="button" className="button-secondary" onClick={() => openCreate('custom')}>
-              <Plus size={14} /> Connecter un autre relais
+            <button type="button" className="button-secondary" onClick={() => openCreate('selfhosted')}>
+              <Plus size={14} /> Connecter mon VPS
             </button>
+          </div>
+        </div>
+
+        <div className="free-vpn-panel">
+          <div className="free-vpn-head">
+            <div>
+              <span className="eyebrow text-teal">VOTRE POSTE DE TRAVAIL · VPN GRATUITS</span>
+              <h3>VPN gratuits à activer pendant que vous travaillez</h3>
+              <p>
+                Ces applications se lancent en 1 clic sur Windows, macOS, Android ou iOS pour protéger <strong>votre connexion personnelle</strong>.{' '}
+                <strong>Important :</strong> ne les utilisez <strong>pas</strong> pour envoyer des campagnes massives — leurs IP partagées sont souvent blacklistées (Gmail/Outlook filtrent en spam).
+              </p>
+            </div>
+          </div>
+          <div className="free-vpn-grid">
+            {[
+              {
+                name: 'Proton VPN Free',
+                quota: 'Illimité · Sans pub',
+                note: 'Meilleur choix gratuit. No-log audité, kill switch, 10 pays (sélection auto), 1 appareil.',
+                url: 'https://protonvpn.com/free-vpn',
+                tag: 'RECOMMANDÉ',
+              },
+              {
+                name: 'Cloudflare WARP (1.1.1.1)',
+                quota: 'Illimité · Sans compte',
+                note: 'Ultra-rapide et gratuit pour chiffrer votre trafic vers le serveur Cloudflare le plus proche (ne change pas de pays).',
+                url: 'https://one.one.one.one/',
+                tag: 'RAPIDE',
+              },
+              {
+                name: 'Windscribe Free',
+                quota: '10 Go/mois (e-mail vérifié)',
+                note: '10 pays au choix (FR, DE, CH, US…), appareils illimités, bloqueur DNS R.O.B.E.R.T.',
+                url: 'https://windscribe.com/',
+                tag: 'CHOIX DU PAYS',
+              },
+              {
+                name: 'hide.me Free',
+                quota: 'Illimité · Sans inscription',
+                note: '8 emplacements au choix (FR, DE, NL, UK, US…), sans pub, débit bridé en heure de pointe.',
+                url: 'https://hide.me/en/free-vpn/',
+                tag: 'SANS COMPTE',
+              },
+              {
+                name: 'PrivadoVPN Free',
+                quota: '10 Go / 30 jours',
+                note: 'Basé en Suisse, 10+ pays au choix (FR, CH, DE, UK, US…), WireGuard/OpenVPN, puis 1 Mbps.',
+                url: 'https://privadovpn.com/',
+                tag: 'SUISSE',
+              },
+            ].map((vpn) => (
+              <a
+                key={vpn.name}
+                href={vpn.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="free-vpn-card"
+              >
+                <div className="free-vpn-card-top">
+                  <strong>{vpn.name}</strong>
+                  <span className="free-vpn-tag">{vpn.tag}</span>
+                </div>
+                <div className="free-vpn-quota">{vpn.quota}</div>
+                <p>{vpn.note}</p>
+                <span className="free-vpn-link">
+                  Ouvrir le site officiel <ExternalLink size={12} />
+                </span>
+              </a>
+            ))}
           </div>
         </div>
       </section>
@@ -1450,7 +1571,7 @@ export function SettingsWorkspace() {
                       </div>
                       <div className="form-field">
                         <label htmlFor="smtp-label">Nom interne du compte *</label>
-                        <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail 2 · Brevo" />
+                        <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail 2 · Amazon SES" />
                       </div>
                     </div>
                   </div>
@@ -1471,7 +1592,7 @@ export function SettingsWorkspace() {
                           <label htmlFor="smtp-port">Port SMTP</label>
                           <select id="smtp-port" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}>
                             <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH)</option>
-                            <option value={587}>587 (STARTTLS — Outlook, Brevo, SES)</option>
+                            <option value={587}>587 (STARTTLS — Outlook, Mailjet, SES, SendGrid)</option>
                             <option value={2525}>2525 (Alternative STARTTLS)</option>
                           </select>
                         </div>

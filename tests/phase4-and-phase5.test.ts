@@ -312,7 +312,7 @@ describe('multi-sender SMTP accounts', () => {
 
   it('validates SMTP hosts safely and blocks internal/private targets', () => {
     expect(isSafeSmtpHost('smtp.gmail.com')).toBe(true);
-    expect(isSafeSmtpHost('smtp-relay.brevo.com')).toBe(true);
+    expect(isSafeSmtpHost('in-v3.mailjet.com')).toBe(true);
     expect(isSafeSmtpHost('ssl0.ovh.net')).toBe(true);
     expect(isSafeSmtpHost('localhost')).toBe(false);
     expect(isSafeSmtpHost('127.0.0.1')).toBe(false);
@@ -331,7 +331,7 @@ describe('multi-sender SMTP accounts', () => {
 
   it('detects consumer mailboxes and sanitizes header values', () => {
     expect(isConsumerMailbox('smtp.gmail.com', 'medtechinfo69@gmail.com')).toBe(true);
-    expect(isConsumerMailbox('smtp-relay.brevo.com', 'contact@assurialis.fr')).toBe(false);
+    expect(isConsumerMailbox('in-v3.mailjet.com', 'contact@assurialis.fr')).toBe(false);
     expect(sanitizeHeaderValue('Assurialis\r\nBcc: evil@x.com')).toBe('Assurialis  Bcc: evil@x.com');
   });
 
@@ -367,17 +367,43 @@ describe('multi-sender SMTP accounts', () => {
 
   it('validates account payloads and formats SMTP auth errors cleanly', () => {
     const ok = smtpAccountCreateSchema.safeParse({
-      label: 'Brevo Assurialis',
+      label: 'Mailjet Assurialis',
+      providerPreset: 'mailjet',
+      host: 'in-v3.mailjet.com',
+      port: 587,
+      username: 'mj-api-key',
+      password: 'mj-secret-key',
+      fromEmail: 'contact@assurialis.fr',
+      fromName: 'Assurialis',
+      dailyLimit: 200,
+    });
+    expect(ok.success).toBe(true);
+
+    const sesHighVol = smtpAccountCreateSchema.safeParse({
+      label: 'Amazon SES 50k/j',
+      providerPreset: 'ses',
+      host: 'email-smtp.eu-west-1.amazonaws.com',
+      port: 587,
+      username: 'AKIAEXAMPLE',
+      password: 'smtp-password-example',
+      fromEmail: 'contact@assurialis.fr',
+      fromName: 'Assurialis',
+      dailyLimit: 50000,
+    });
+    expect(sesHighVol.success).toBe(true);
+
+    const removedBrevo = smtpAccountCreateSchema.safeParse({
+      label: 'Brevo',
       providerPreset: 'brevo',
       host: 'smtp-relay.brevo.com',
       port: 587,
-      username: 'smtp-user',
-      password: 'xsmtp-password',
+      username: 'u',
+      password: 'password',
       fromEmail: 'contact@assurialis.fr',
       fromName: 'Assurialis',
-      dailyLimit: 5000,
     });
-    expect(ok.success).toBe(true);
+    expect(removedBrevo.success).toBe(false);
+
     expect(formatSmtpError(new Error('535-5.7.8 Username and Password not accepted'))).toContain('Authentification refusée');
   });
 });

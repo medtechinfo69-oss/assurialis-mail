@@ -50,7 +50,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   if (!readiness.ready) {
     return NextResponse.json({
       error: readiness.checks.filter((c) => c.required && !c.ready).map((c) => c.detail).join(' ')
-        || 'Ajoutez au moins un compte e-mail (Gmail, Outlook, Yahoo, Brevo) dans Comptes d’envoi.',
+        || 'Ajoutez au moins un compte e-mail (Gmail, Outlook, Yahoo, Mailjet, Amazon SES) dans Comptes d’envoi.',
       readiness,
     }, { status: 409 });
   }

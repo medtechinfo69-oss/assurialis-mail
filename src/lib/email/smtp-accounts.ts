@@ -6,12 +6,16 @@ export type SmtpPresetKey =
   | 'outlook'
   | 'yahoo'
   | 'workspace'
-  | 'brevo'
+  | 'mailjet'
+  | 'mailtrap'
+  | 'zeptomail'
   | 'ses'
   | 'sendgrid'
   | 'mailgun'
   | 'elastic'
   | 'smtp2go'
+  | 'scaleway'
+  | 'selfhosted'
   | 'resend'
   | 'mailchimp'
   | 'postmark'
@@ -89,15 +93,59 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     category: 'volume',
   },
   {
-    key: 'brevo',
-    label: 'Brevo SMTP (300/j gratuit)',
-    host: 'smtp-relay.brevo.com',
+    key: 'mailjet',
+    label: 'Mailjet SMTP (6 000/m gratuit)',
+    host: 'in-v3.mailjet.com',
     port: 587,
-    dailyLimit: 5000,
-    note: 'Gratuit : 300 e-mails/jour (~9 000/m) sur IP distincte de Gmail, sans carte bancaire. Plans payants pour plus de volume.',
+    dailyLimit: 200,
+    note: 'Meilleur quota gratuit mensuel permanent : 6 000 e-mails/mois (200/j, 1 000 contacts, hébergement UE/RGPD). Logo Mailjet sur le plan gratuit.',
     isConsumer: false,
-    badge: '300/J GRATUIT',
+    badge: '6K/M GRATUIT',
     category: 'free',
+  },
+  {
+    key: 'mailtrap',
+    label: 'Mailtrap SMTP (4 000/m gratuit)',
+    host: 'live.smtp.mailtrap.io',
+    port: 587,
+    dailyLimit: 150,
+    note: 'Gratuit permanent : 4 000 e-mails/mois (150/j, 1 domaine). Idéal pour envois propres et statistiques de délivrabilité.',
+    isConsumer: false,
+    badge: '4K/M GRATUIT',
+    category: 'free',
+  },
+  {
+    key: 'zeptomail',
+    label: 'Zoho ZeptoMail (UE)',
+    host: 'smtp.zeptomail.eu',
+    port: 587,
+    dailyLimit: 10000,
+    note: '1er crédit de 10 000 e-mails offert (valable 1 mois), puis $2,50 / 10 000 e-mails (transactionnel uniquement — marketing interdit).',
+    isConsumer: false,
+    badge: '10K OFFERTS',
+    category: 'free',
+  },
+  {
+    key: 'scaleway',
+    label: 'Scaleway TEM (France / UE)',
+    host: 'smtp.tem.scw.cloud',
+    port: 587,
+    dailyLimit: 50000,
+    note: 'Cloud français souverain (RGPD). 300/mois gratuits puis €0,25 / 1 000 e-mails (transactionnel uniquement — marketing interdit).',
+    isConsumer: false,
+    badge: 'FR · €0,25/1K',
+    category: 'volume',
+  },
+  {
+    key: 'selfhosted',
+    label: 'Serveur VPS Postal / Postfix',
+    host: '',
+    port: 587,
+    dailyLimit: 50000,
+    note: 'Option la moins chère pour 50k+/j : VPS OVHcloud (port 25 ouvert dès ~$4,54–$8,50/m) ou Contabo/Hetzner + Postal/Mailcow gratuit. Nécessite PTR/SPF/DKIM/DMARC + warm-up 2 à 4 semaines.',
+    isConsumer: false,
+    badge: 'VPS ~5€/M',
+    category: 'volume',
   },
   {
     key: 'resend',
@@ -246,12 +294,16 @@ const SMTP_PRESET_ENUM = z.enum([
   'outlook',
   'yahoo',
   'workspace',
-  'brevo',
+  'mailjet',
+  'mailtrap',
+  'zeptomail',
   'ses',
   'sendgrid',
   'mailgun',
   'elastic',
   'smtp2go',
+  'scaleway',
+  'selfhosted',
   'resend',
   'mailchimp',
   'postmark',

@@ -80,7 +80,7 @@ export function DashboardClient() {
   const hasSmtp = smtp.count > 0;
   const hasCampaign = totals.campaignCount > 0;
   const checks = [
-    { label: 'Configurer vos comptes d’envoi', detail: 'Ajoutez Gmail, Outlook, Yahoo ou Brevo — aucun domaine requis', href: '/settings', done: hasSmtp, icon: AtSign },
+    { label: 'Configurer vos comptes d’envoi', detail: 'Ajoutez Gmail, Outlook, Mailjet ou Amazon SES', href: '/settings', done: hasSmtp, icon: AtSign },
     { label: 'Importer vos contacts', detail: 'Importer votre liste CSV ou Excel (consentements RGPD)', href: '/contacts/import', done: hasContacts, icon: FileUp },
     { label: 'Vérifier votre score anti-spam', detail: 'Optimiser votre objet et votre contenu pour éviter le spam', href: '/spam-checker', done: hasSmtp && hasContacts, icon: ShieldAlert },
     { label: 'Envoyer votre campagne', detail: 'Rotation automatique multi-comptes pour envoyer plus d’e-mails', href: '/campaigns', done: hasCampaign, icon: MailCheck },

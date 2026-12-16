@@ -76,11 +76,23 @@ export async function GET() {
           ? 'Microsoft (IP gérée par Outlook)'
           : /yahoo/i.test(a.host)
             ? 'Yahoo Mail'
-            : /brevo|sendinblue/i.test(a.host)
-              ? 'Brevo (pool d’IP dédié/mutualisé distinct de Gmail)'
-              : /amazonaws/i.test(a.host)
-                ? 'Amazon SES (IP mutualisée ou dédiée AWS)'
-                : `Relais SMTP externe (${a.host})`,
+            : /mailjet/i.test(a.host)
+              ? 'Mailjet UE (IP distincte de Gmail)'
+              : /mailgun/i.test(a.host)
+                ? 'Mailgun EU (IP dédiée/mutualisée UE)'
+                : /sendgrid/i.test(a.host)
+                  ? 'SendGrid / Twilio'
+                  : /amazonaws/i.test(a.host)
+                    ? 'Amazon SES (IP mutualisée ou dédiée AWS)'
+                    : /scw\.cloud/i.test(a.host)
+                      ? 'Scaleway TEM (France / UE)'
+                      : /smtp2go/i.test(a.host)
+                        ? 'SMTP2GO'
+                        : /mailtrap/i.test(a.host)
+                          ? 'Mailtrap'
+                          : /zeptomail/i.test(a.host)
+                            ? 'Zoho ZeptoMail'
+                            : `Relais SMTP externe (${a.host})`,
   }));
 
   return NextResponse.json(
@@ -94,7 +106,7 @@ export async function GET() {
       activeRelays,
       vpnSupportedOnServerless: false,
       note:
-        'Sur Vercel serverless, aucun tunnel VPN OS (WireGuard/OpenVPN) ne peut être monté. Pour changer réellement l’IP vue par vos destinataires, utilisez un relais SMTP distinct (Brevo, Amazon SES IP dédiée, Resend, Mailgun).',
+        'Sur Vercel serverless, aucun VPN OS (WireGuard/OpenVPN) ne peut être monté — et un VPN gratuit dégrade la délivrabilité (IP blacklistées). Utilisez un VPN gratuit uniquement sur votre ordinateur pendant que vous travaillez, et passez par un relais SMTP dédié (Amazon SES, Mailjet, Mailgun EU ou VPS Postal/Postfix) pour changer réellement l’IP d’envoi.',
     },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );

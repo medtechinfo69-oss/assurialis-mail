@@ -64,7 +64,7 @@ export function campaignReadiness(
       {
         key: 'domain', label: consumer ? 'Conseil boîte personnelle' : 'Capacité multi-comptes', ready: true, required: false,
         detail: consumer
-          ? `Boîte personnelle (${smtpAccount.dailyLimit}/j). Ajoutez d’autres comptes Gmail/Outlook/Brevo dans Comptes d’envoi pour augmenter votre volume.`
+          ? `Boîte personnelle (${smtpAccount.dailyLimit}/j). Ajoutez d’autres comptes Gmail/Outlook/Mailjet ou Amazon SES dans Comptes d’envoi pour augmenter votre volume.`
           : 'Ajoutez plusieurs comptes SMTP pour répartir vos envois automatiquement.',
       },
       {
@@ -92,7 +92,7 @@ export function campaignReadiness(
           ? `Rotation automatique active sur ${enabledDbCount} compte(s) SMTP${envTransport ? ' + compte principal serveur' : ''}. Aucun domaine requis.`
           : envTransport
             ? `Envoi direct via le compte principal ${envTransport.fromEmail} (${envTransport.host}). Aucun domaine requis.`
-            : 'Ajoutez au moins un compte e-mail (Gmail, Outlook, Yahoo, Brevo) dans Comptes d’envoi.',
+            : 'Ajoutez au moins un compte e-mail (Gmail, Outlook, Yahoo, Mailjet, Amazon SES) dans Comptes d’envoi.',
       },
       {
         key: 'smtp', label: 'Comptes SMTP actifs', ready: hasAnySmtp, required: true,

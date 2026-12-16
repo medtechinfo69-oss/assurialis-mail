@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (!transport) {
-      return NextResponse.json({ error: 'Aucun compte SMTP actif. Ajoutez un compte Gmail, Outlook ou Brevo ci-dessous.' }, { status: 400 });
+      return NextResponse.json({ error: 'Aucun compte SMTP actif. Ajoutez un compte Gmail, Outlook, Mailjet ou Amazon SES ci-dessous.' }, { status: 400 });
     }
 
     await sendQuickSmtpEmail({ ...transport, to, subject, bodyText });
