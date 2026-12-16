@@ -12,7 +12,7 @@ export async function GET() {
   if (!user) return unauthorized();
   try {
     const forms = await prisma.signupForm.findMany({ orderBy: { createdAt: 'desc' } });
-    return NextResponse.json({ forms });
+    return NextResponse.json({ forms }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
     return NextResponse.json({ forms: [], error: 'Migration Phase 7 en attente.' }, { status: 503 });
   }

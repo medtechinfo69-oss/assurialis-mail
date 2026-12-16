@@ -1,32 +1,52 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
 import {
   Activity,
+  AlertCircle,
   CheckCircle2,
+  Clock,
   Code2,
   Copy,
   ExternalLink,
+  Eye,
   FileText,
+  Filter,
   LoaderCircle,
+  Mail,
   PauseCircle,
+  Pencil,
+  Play,
   PlayCircle,
   Plus,
   RefreshCw,
+  Search,
+  Send,
+  Sparkles,
   Trash2,
+  Users,
   Workflow,
+  X,
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { AUTOMATION_TRIGGER_LABELS, buildEmbedSnippet, type AutomationPreset } from '@/lib/automations';
+import {
+  AUTOMATION_TRIGGER_INFO,
+  AUTOMATION_TRIGGER_LABELS,
+  buildEmbedSnippet,
+  formatDelayLabel,
+  renderAutomationText,
+  type AutomationPreset,
+  type AutomationTrigger,
+} from '@/lib/automations';
 
 type WorkflowItem = {
   id: string;
   name: string;
   description: string;
-  trigger: string;
+  trigger: AutomationTrigger;
   enabled: boolean;
   delayHours: number;
   threshold: number;
@@ -35,6 +55,7 @@ type WorkflowItem = {
   listId: string | null;
   totalRuns: number;
   lastRunAt: string | null;
+  matchingCount: number;
 };
 
 type FormItem = {
@@ -51,21 +72,128 @@ type FormItem = {
   createdAt: string;
 };
 
+type SubmissionItem = {
+  id: string;
+  email: string;
+  prenom: string;
+  nom: string;
+  contactId: string | null;
+  createdAt: string;
+};
+
+type PreviewContact = {
+  id: string;
+  email: string;
+  prenom: string;
+  nom: string;
+  engagementScore: number;
+  consentSource: string | null;
+  createdAt: string;
+};
+
 type ActivityItem = {
   id: string;
   actor: string;
   action: string;
-  entity: string;
+  entity: string | null;
   entityId: string | null;
+  metadata?: Record<string, unknown> | null;
   createdAt: string;
 };
 
 type ListOption = { id: string; name: string };
+type SmtpInfo = { ready: boolean; fromEmail: string | null; label: string | null };
 type Tab = 'workflows' | 'forms' | 'activity';
+
+type WorkflowDraft = {
+  id: string | null;
+  name: string;
+  description: string;
+  trigger: AutomationTrigger;
+  delayHours: number;
+  threshold: number;
+  subject: string;
+  bodyText: string;
+  listId: string;
+  enabled: boolean;
+};
+
+type FormDraft = {
+  id: string | null;
+  slug: string;
+  title: string;
+  description: string;
+  buttonLabel: string;
+  consentText: string;
+  successMessage: string;
+  listId: string;
+  enabled: boolean;
+};
+
+const EMPTY_WF: WorkflowDraft = {
+  id: null,
+  name: '',
+  description: '',
+  trigger: 'CONTACT_CREATED',
+  delayHours: 0,
+  threshold: 70,
+  subject: 'Bienvenue chez Assurialis, {{prenom}}',
+  bodyText:
+    'Bonjour {{prenom}},\n\nMerci pour votre confiance. Notre équipe reste à votre écoute pour vous conseiller sur vos garanties auto, habitation et santé.\n\nÀ très bientôt,\nAssurialis — L’assurance en toute confiance.',
+  listId: '',
+  enabled: false,
+};
+
+const EMPTY_FORM: FormDraft = {
+  id: null,
+  slug: 'devis-assurance',
+  title: 'Recevez nos conseils assurance',
+  description: 'Guides pratiques auto, habitation et santé — sans spam.',
+  buttonLabel: 'Je m’inscris',
+  consentText:
+    'J’accepte de recevoir les conseils et offres d’Assurialis par e-mail (désinscription à tout moment).',
+  successMessage: 'Merci, votre inscription a bien été enregistrée.',
+  listId: '',
+  enabled: true,
+};
+
+const SAMPLE_PREVIEW = { prenom: 'Camille', nom: 'Martin', email: 'camille.martin@exemple.fr' };
+
+const DELAY_QUICK_PICKS = [
+  { label: 'Immédiat', hours: 0 },
+  { label: '24 h', hours: 24 },
+  { label: '48 h', hours: 48 },
+  { label: '7 j', hours: 168 },
+  { label: '30 j', hours: 720 },
+  { label: '90 j', hours: 2160 },
+];
+
+const ENTITY_FILTERS = [
+  { key: 'ALL', label: 'Tout' },
+  { key: 'AutomationWorkflow', label: 'Automatisations' },
+  { key: 'SignupForm', label: 'Formulaires' },
+  { key: 'Campaign', label: 'Campagnes' },
+  { key: 'Contact', label: 'Contacts' },
+  { key: 'EmailTemplate', label: 'Modèles' },
+  { key: 'SmtpAccount', label: 'SMTP' },
+];
 
 function formatDate(value: string | null) {
   if (!value) return 'Jamais';
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(d);
+}
+
+function summarizeMetadata(meta?: Record<string, unknown> | null): string {
+  if (!meta || typeof meta !== 'object') return '—';
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(meta)) {
+    if (v === null || v === undefined || v === '') continue;
+    const text = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    parts.push(`${k}: ${text}`);
+  }
+  return parts.length ? parts.slice(0, 3).join(' · ') : '—';
 }
 
 export function AutomationsWorkspace() {
@@ -74,30 +202,43 @@ export function AutomationsWorkspace() {
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
   const [presets, setPresets] = useState<AutomationPreset[]>([]);
   const [lists, setLists] = useState<ListOption[]>([]);
+  const [smtp, setSmtp] = useState<SmtpInfo>({ ready: false, fromEmail: null, label: null });
   const [forms, setForms] = useState<FormItem[]>([]);
   const [logs, setLogs] = useState<ActivityItem[]>([]);
   const [origin, setOrigin] = useState('https://assurialis-mail.vercel.app');
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Workflow Editor Modal
+  const [wfModalOpen, setWfModalOpen] = useState(false);
+  const [wfDraft, setWfDraft] = useState<WorkflowDraft>(EMPTY_WF);
+
+  // Audience Preview Modal
+  const [previewWf, setPreviewWf] = useState<WorkflowItem | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewContacts, setPreviewContacts] = useState<PreviewContact[]>([]);
+  const [previewTotal, setPreviewTotal] = useState(0);
+  const [previewRule, setPreviewRule] = useState('');
+
+  // Run / Test Modal
+  const [runModal, setRunModal] = useState<{ wf: WorkflowItem; mode: 'test' | 'send' } | null>(null);
+  const [testEmail, setTestEmail] = useState('');
+  const [maxRecipients, setMaxRecipients] = useState(25);
+  const [running, setRunning] = useState(false);
+
+  // Form Editor Modal
+  const [formModalOpen, setFormModalOpen] = useState(false);
+  const [formDraft, setFormDraft] = useState<FormDraft>(EMPTY_FORM);
   const [embedFormId, setEmbedFormId] = useState<string | null>(null);
 
-  const [wfForm, setWfForm] = useState({
-    name: '',
-    trigger: 'CONTACT_CREATED',
-    delayHours: 0,
-    threshold: 70,
-    subject: '',
-    bodyText: '',
-    listId: '',
-  });
-  const [signupForm, setSignupForm] = useState({
-    slug: 'devis-assurance',
-    title: 'Recevez nos conseils assurance',
-    description: 'Guides pratiques auto, habitation et santé — sans spam.',
-    buttonLabel: 'Je m’inscris',
-    consentText: 'J’accepte de recevoir les conseils et offres d’Assurialis par e-mail (désinscription à tout moment).',
-    listId: '',
-  });
+  // Submissions Drawer Modal
+  const [subsForm, setSubsForm] = useState<FormItem | null>(null);
+  const [subsLoading, setSubsLoading] = useState(false);
+  const [subsRows, setSubsRows] = useState<SubmissionItem[]>([]);
+
+  // Activity Log Filters
+  const [logEntity, setLogEntity] = useState('ALL');
+  const [logSearch, setLogSearch] = useState('');
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -117,6 +258,10 @@ export function AutomationsWorkspace() {
       setWorkflows(Array.isArray(wfData.workflows) ? wfData.workflows : []);
       setPresets(Array.isArray(wfData.presets) ? wfData.presets : []);
       setLists(Array.isArray(wfData.lists) ? wfData.lists : []);
+      if (wfData.smtp) {
+        setSmtp(wfData.smtp);
+        if (wfData.smtp.fromEmail && !testEmail) setTestEmail(wfData.smtp.fromEmail);
+      }
       setForms(Array.isArray(formData.forms) ? formData.forms : []);
       setLogs(Array.isArray(logData.logs) ? logData.logs : []);
     } catch {
@@ -124,11 +269,106 @@ export function AutomationsWorkspace() {
     } finally {
       setLoading(false);
     }
+  }, [testEmail]);
+
+  useEffect(() => {
+    void loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => { void loadAll(); }, [loadAll]);
+  const loadFilteredLogs = useCallback(async (entity: string, search: string) => {
+    const params = new URLSearchParams();
+    if (entity && entity !== 'ALL') params.set('entity', entity);
+    if (search.trim()) params.set('search', search.trim());
+    const res = await fetch(`/api/activity?${params.toString()}`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(data.logs)) setLogs(data.logs);
+  }, []);
 
-  async function addPreset(preset: AutomationPreset) {
+  const kpis = useMemo(() => {
+    const activeWf = workflows.filter((w) => w.enabled).length;
+    const totalEligible = workflows.reduce((acc, w) => acc + (w.matchingCount ?? 0), 0);
+    const totalRuns = workflows.reduce((acc, w) => acc + (w.totalRuns ?? 0), 0);
+    const totalSubs = forms.reduce((acc, f) => acc + (f.submissionsCount ?? 0), 0);
+    return { activeWf, totalWf: workflows.length, totalEligible, totalRuns, totalSubs };
+  }, [workflows, forms]);
+
+  function listName(listId: string | null) {
+    if (!listId) return 'Tous les contacts actifs';
+    return lists.find((l) => l.id === listId)?.name ?? 'Liste supprimée';
+  }
+
+  function openNewWorkflow(preset?: AutomationPreset) {
+    if (preset) {
+      setWfDraft({
+        id: null,
+        name: preset.name,
+        description: preset.description,
+        trigger: preset.trigger,
+        delayHours: preset.delayHours,
+        threshold: preset.threshold,
+        subject: preset.subject,
+        bodyText: preset.bodyText,
+        listId: '',
+        enabled: false,
+      });
+    } else {
+      setWfDraft(EMPTY_WF);
+    }
+    setWfModalOpen(true);
+  }
+
+  function openEditWorkflow(wf: WorkflowItem) {
+    setWfDraft({
+      id: wf.id,
+      name: wf.name,
+      description: wf.description ?? '',
+      trigger: wf.trigger,
+      delayHours: wf.delayHours,
+      threshold: wf.threshold,
+      subject: wf.subject,
+      bodyText: wf.bodyText,
+      listId: wf.listId ?? '',
+      enabled: wf.enabled,
+    });
+    setWfModalOpen(true);
+  }
+
+  async function saveWorkflow(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const payload = {
+        name: wfDraft.name,
+        description: wfDraft.description,
+        trigger: wfDraft.trigger,
+        delayHours: Number(wfDraft.delayHours),
+        threshold: Number(wfDraft.threshold),
+        subject: wfDraft.subject,
+        bodyText: wfDraft.bodyText,
+        listId: wfDraft.listId || null,
+        enabled: wfDraft.enabled,
+      };
+      const url = wfDraft.id ? `/api/automations/${wfDraft.id}` : '/api/automations';
+      const method = wfDraft.id ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Enregistrement impossible.');
+      toast.success(wfDraft.id ? 'Scénario mis à jour.' : 'Scénario créé.');
+      setWfModalOpen(false);
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur d’enregistrement.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addPresetDirect(preset: AutomationPreset) {
     setBusyId(preset.key);
     try {
       const res = await fetch('/api/automations', {
@@ -147,42 +387,12 @@ export function AutomationsWorkspace() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Création impossible.');
-      toast.success(`Scénario « ${preset.name} » ajouté (en pause).`);
+      toast.success(`Modèle « ${preset.name} » ajouté (en pause).`);
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erreur de création.');
     } finally {
       setBusyId(null);
-    }
-  }
-
-  async function createWorkflow(event: FormEvent) {
-    event.preventDefault();
-    setCreating(true);
-    try {
-      const res = await fetch('/api/automations', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name: wfForm.name,
-          trigger: wfForm.trigger,
-          delayHours: Number(wfForm.delayHours),
-          threshold: Number(wfForm.threshold),
-          subject: wfForm.subject,
-          bodyText: wfForm.bodyText,
-          listId: wfForm.listId || null,
-          enabled: false,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Création impossible.');
-      toast.success('Automatisation créée.');
-      setWfForm({ name: '', trigger: 'CONTACT_CREATED', delayHours: 0, threshold: 70, subject: '', bodyText: '', listId: '' });
-      await loadAll();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur de création.');
-    } finally {
-      setCreating(false);
     }
   }
 
@@ -204,52 +414,190 @@ export function AutomationsWorkspace() {
     }
   }
 
-  async function deleteWorkflow(id: string) {
-    setBusyId(id);
+  async function deleteWorkflow(wf: WorkflowItem) {
+    if (!window.confirm(`Supprimer définitivement le scénario « ${wf.name} » ?`)) return;
+    setBusyId(wf.id);
     try {
-      await fetch(`/api/automations/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/automations/${wf.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Suppression impossible.');
       toast.success('Scénario supprimé.');
-      await loadAll();
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function createForm(event: FormEvent) {
-    event.preventDefault();
-    setCreating(true);
-    try {
-      const res = await fetch('/api/forms', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...signupForm, listId: signupForm.listId || null }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Création impossible.');
-      toast.success('Formulaire RGPD publié.');
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erreur.');
     } finally {
-      setCreating(false);
+      setBusyId(null);
     }
   }
 
-  async function deleteForm(id: string) {
-    setBusyId(id);
+  async function openAudiencePreview(wf: WorkflowItem) {
+    setPreviewWf(wf);
+    setPreviewLoading(true);
+    setPreviewContacts([]);
     try {
-      await fetch(`/api/forms/${id}`, { method: 'DELETE' });
-      toast.success('Formulaire supprimé.');
+      const res = await fetch(`/api/automations/${wf.id}/preview`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Chargement impossible.');
+      setPreviewContacts(Array.isArray(data.contacts) ? data.contacts : []);
+      setPreviewTotal(Number(data.total ?? 0));
+      setPreviewRule(String(data.ruleSummary ?? ''));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur de prévisualisation.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function executeRun() {
+    if (!runModal) return;
+    setRunning(true);
+    try {
+      const res = await fetch(`/api/automations/${runModal.wf.id}/run`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          mode: runModal.mode,
+          ...(runModal.mode === 'test' ? { testEmail } : { maxRecipients }),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Exécution échouée.');
+      }
+      if (runModal.mode === 'test') {
+        toast.success(`E-mail de test envoyé à ${data.recipient}`, {
+          description: `Via ${data.via}`,
+        });
+      } else if (data.sent === 0) {
+        toast.info('Aucun contact éligible actuellement pour ce déclencheur.');
+      } else {
+        toast.success(`${data.sent} e-mail(s) envoyé(s) avec succès`, {
+          description: `${data.failed ? `${data.failed} échec(s) · ` : ''}Via ${data.via}`,
+        });
+      }
+      setRunModal(null);
       await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur d’envoi.');
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  function openNewForm() {
+    setFormDraft({
+      ...EMPTY_FORM,
+      slug: `devis-${Math.random().toString(36).slice(2, 6)}`,
+    });
+    setFormModalOpen(true);
+  }
+
+  function openEditForm(form: FormItem) {
+    setFormDraft({
+      id: form.id,
+      slug: form.slug,
+      title: form.title,
+      description: form.description ?? '',
+      buttonLabel: form.buttonLabel,
+      consentText: form.consentText,
+      successMessage: form.successMessage,
+      listId: form.listId ?? '',
+      enabled: form.enabled,
+    });
+    setFormModalOpen(true);
+  }
+
+  async function saveForm(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const payload = {
+        slug: formDraft.slug,
+        title: formDraft.title,
+        description: formDraft.description,
+        buttonLabel: formDraft.buttonLabel,
+        consentText: formDraft.consentText,
+        successMessage: formDraft.successMessage,
+        listId: formDraft.listId || null,
+        enabled: formDraft.enabled,
+      };
+      const url = formDraft.id ? `/api/forms/${formDraft.id}` : '/api/forms';
+      const method = formDraft.id ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Enregistrement impossible.');
+      toast.success(formDraft.id ? 'Formulaire mis à jour.' : 'Formulaire RGPD publié.');
+      setFormModalOpen(false);
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleForm(form: FormItem) {
+    setBusyId(form.id);
+    try {
+      const res = await fetch(`/api/forms/${form.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: !form.enabled }),
+      });
+      if (!res.ok) throw new Error('Mise à jour impossible.');
+      toast.success(!form.enabled ? 'Formulaire réactivé.' : 'Formulaire mis en pause.');
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur.');
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function deleteForm(form: FormItem) {
+    if (!window.confirm(`Supprimer le formulaire « ${form.title} » et son historique d’inscriptions ?`)) return;
+    setBusyId(form.id);
+    try {
+      const res = await fetch(`/api/forms/${form.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Suppression impossible.');
+      toast.success('Formulaire supprimé.');
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function openSubmissions(form: FormItem) {
+    setSubsForm(form);
+    setSubsLoading(true);
+    setSubsRows([]);
+    try {
+      const res = await fetch(`/api/forms/${form.id}/submissions`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Chargement impossible.');
+      setSubsRows(Array.isArray(data.submissions) ? data.submissions : []);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur.');
+    } finally {
+      setSubsLoading(false);
+    }
+  }
+
+  function insertVar(token: string) {
+    setWfDraft((p) => ({ ...p, bodyText: `${p.bodyText}${token}` }));
   }
 
   function copyText(value: string, label: string) {
     void navigator.clipboard.writeText(value);
     toast.success(`${label} copié dans le presse-papiers.`);
   }
+
+  const draftTriggerInfo = AUTOMATION_TRIGGER_INFO[wfDraft.trigger];
 
   return (
     <motion.div
@@ -260,214 +608,444 @@ export function AutomationsWorkspace() {
     >
       <div className="page-heading">
         <div>
-          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 7 · AUTOMATISATIONS & FORMULAIRES</div>
-          <h1>Scénarios automatisés, capture RGPD & audit.</h1>
-          <p>Orchestrez vos relances, publiez des formulaires d’inscription hébergés et suivez toute l’activité de votre compte.</p>
+          <div className="eyebrow text-teal">
+            <span className="eyebrow-dot" /> AUTOMATISATIONS &amp; FORMULAIRES RGPD
+          </div>
+          <h1>Relances automatisées, formulaires &amp; journal en direct.</h1>
+          <p>
+            Créez, modifiez, prévisualisez et exécutez vos scénarios e-mail réels sur votre base active, et publiez des formulaires de capture RGPD connectés à votre SMTP.
+          </p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void loadAll()} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'campaign-spin' : ''} /> Actualiser
           </button>
+          {tab === 'forms' ? (
+            <button type="button" className="button-primary" onClick={openNewForm}>
+              <Plus size={15} /> Nouveau formulaire
+            </button>
+          ) : (
+            <button type="button" className="button-primary" onClick={() => openNewWorkflow()}>
+              <Plus size={15} /> Nouveau scénario
+            </button>
+          )}
         </div>
       </div>
 
+      {/* KPI Strip */}
+      <div className="auto-kpi-grid">
+        <div className="card-surface auto-kpi">
+          <span>Scénarios actifs</span>
+          <strong>
+            {kpis.activeWf} <small>/ {kpis.totalWf}</small>
+          </strong>
+        </div>
+        <div className="card-surface auto-kpi">
+          <span>Contacts éligibles (live)</span>
+          <strong>{kpis.totalEligible.toLocaleString('fr-FR')}</strong>
+        </div>
+        <div className="card-surface auto-kpi">
+          <span>Envois exécutés</span>
+          <strong>{kpis.totalRuns.toLocaleString('fr-FR')}</strong>
+        </div>
+        <div className="card-surface auto-kpi">
+          <span>Inscriptions RGPD</span>
+          <strong>{kpis.totalSubs.toLocaleString('fr-FR')}</strong>
+        </div>
+      </div>
+
+      {/* Live SMTP Status Bar */}
+      <div className={`auto-smtp-banner ${smtp.ready ? 'is-ready' : 'is-missing'}`}>
+        {smtp.ready ? (
+          <>
+            <CheckCircle2 size={16} />
+            <span>
+              Moteur SMTP prêt : les tests, exécutions et e-mails de bienvenue partent en réel depuis{' '}
+              <strong>{smtp.fromEmail}</strong> ({smtp.label}).
+            </span>
+          </>
+        ) : (
+          <>
+            <AlertCircle size={16} />
+            <span>
+              Aucun compte SMTP actif. Configurez votre expéditeur dans{' '}
+              <Link href="/settings">Paramètres</Link> pour envoyer vos automatisations.
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Tabs */}
       <div className="auto-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'workflows'} className={`auto-tab ${tab === 'workflows' ? 'is-active' : ''}`} onClick={() => setTab('workflows')}>
-          <Workflow size={16} /> Automatisations ({workflows.length})
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'workflows'}
+          className={`auto-tab ${tab === 'workflows' ? 'is-active' : ''}`}
+          onClick={() => setTab('workflows')}
+        >
+          <Workflow size={16} /> Scénarios ({workflows.length})
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'forms'} className={`auto-tab ${tab === 'forms' ? 'is-active' : ''}`} onClick={() => setTab('forms')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'forms'}
+          className={`auto-tab ${tab === 'forms' ? 'is-active' : ''}`}
+          onClick={() => setTab('forms')}
+        >
           <FileText size={16} /> Formulaires RGPD ({forms.length})
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'activity'} className={`auto-tab ${tab === 'activity' ? 'is-active' : ''}`} onClick={() => setTab('activity')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'activity'}
+          className={`auto-tab ${tab === 'activity' ? 'is-active' : ''}`}
+          onClick={() => setTab('activity')}
+        >
           <Activity size={16} /> Journal d’activité ({logs.length})
         </button>
       </div>
 
+      {/* TAB 1: WORKFLOWS */}
       {tab === 'workflows' && (
-        <div className="auto-grid">
-          <div className="card-surface auto-card">
-            <h2>Vos scénarios actifs & en pause</h2>
-            {workflows.length === 0 ? (
-              <div className="smtp-empty">
-                <Zap size={24} />
-                <p>Aucun scénario créé pour le moment. Utilisez un modèle prêt à l’emploi à droite ou créez le vôtre ci-dessous.</p>
-              </div>
-            ) : (
-              workflows.map((wf) => (
-                <div key={wf.id} className={`auto-item ${wf.enabled ? 'is-on' : ''}`}>
-                  <div className="auto-item-head">
-                    <div>
-                      <strong>{wf.name}</strong>
-                      <div className="settings-badges" style={{ marginTop: 6 }}>
-                        <span className={`pill ${wf.enabled ? 'pill-green' : 'pill-neutral'}`}>
-                          {wf.enabled ? 'Actif' : 'En pause'}
-                        </span>
-                        <span className="pill pill-info">{AUTOMATION_TRIGGER_LABELS[wf.trigger] ?? wf.trigger}</span>
-                      </div>
-                    </div>
-                    <div className="smtp-account-actions">
-                      <button type="button" className="button-secondary" disabled={busyId === wf.id} onClick={() => void toggleWorkflow(wf)}>
-                        {wf.enabled ? <PauseCircle size={15} /> : <PlayCircle size={15} />}
-                        {wf.enabled ? 'Mettre en pause' : 'Activer'}
-                      </button>
-                      <button type="button" className="icon-btn-danger" aria-label="Supprimer" onClick={() => void deleteWorkflow(wf.id)}>
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </div>
-                  <p className="auto-item-meta">Objet : <strong>{wf.subject}</strong> · Délai : {wf.delayHours}h · Exécutions : {wf.totalRuns} · Dernière : {formatDate(wf.lastRunAt)}</p>
-                </div>
-              ))
-            )}
-
-            <h2 style={{ marginTop: 12 }}>Créer un scénario personnalisé</h2>
-            <form className="settings-form" onSubmit={(e) => void createWorkflow(e)}>
-              <div className="settings-form-grid">
-                <div className="form-field">
-                  <label htmlFor="wf-name">Nom du scénario</label>
-                  <input id="wf-name" required value={wfForm.name} onChange={(e) => setWfForm((p) => ({ ...p, name: e.target.value }))} placeholder="Ex. Relance devis auto" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="wf-trigger">Déclencheur</label>
-                  <select id="wf-trigger" value={wfForm.trigger} onChange={(e) => setWfForm((p) => ({ ...p, trigger: e.target.value }))}>
-                    {Object.entries(AUTOMATION_TRIGGER_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>{v}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-field">
-                  <label htmlFor="wf-delay">Délai (heures)</label>
-                  <input id="wf-delay" type="number" min={0} max={8760} value={wfForm.delayHours} onChange={(e) => setWfForm((p) => ({ ...p, delayHours: Number(e.target.value) }))} />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="wf-threshold">Seuil de score (0–100)</label>
-                  <input id="wf-threshold" type="number" min={0} max={100} value={wfForm.threshold} onChange={(e) => setWfForm((p) => ({ ...p, threshold: Number(e.target.value) }))} />
-                </div>
-              </div>
-              <div className="form-field">
-                <label htmlFor="wf-subject">Objet de l’e-mail</label>
-                <input id="wf-subject" required value={wfForm.subject} onChange={(e) => setWfForm((p) => ({ ...p, subject: e.target.value }))} placeholder="Bonjour {{prenom}}, votre devis est prêt" />
-              </div>
-              <div className="form-field">
-                <label htmlFor="wf-body">Message (variables : {'{{prenom}}'}, {'{{nom}}'}, {'{{email}}'})</label>
-                <textarea id="wf-body" required rows={4} style={{ height: 'auto', padding: 11 }} value={wfForm.bodyText} onChange={(e) => setWfForm((p) => ({ ...p, bodyText: e.target.value }))} />
-              </div>
-              <button type="submit" className="button-primary" disabled={creating}>
-                {creating ? <LoaderCircle size={15} className="campaign-spin" /> : <Plus size={15} />}
-                Ajouter ce scénario
-              </button>
-            </form>
+        <>
+          <div className="auto-steps-bar">
+            <div>
+              <strong>1. Choisissez le déclencheur</strong>
+              <span>Bienvenue, ouvert sans clic, lead chaud, échéance ou inactivité</span>
+            </div>
+            <div>
+              <strong>2. Éditez le message &amp; la cible</strong>
+              <span>Variables {'{{prenom}}'}, {'{{nom}}'}, aperçu en direct &amp; liste dédiée</span>
+            </div>
+            <div>
+              <strong>3. Testez &amp; exécutez en réel</strong>
+              <span>Envoyez un test, inspectez les contacts éligibles ou lancez l’envoi</span>
+            </div>
           </div>
 
-          <div className="card-surface auto-card">
-            <h2>Modèles recommandés (Assurialis)</h2>
-            <p className="muted-copy">Ajoutez un scénario en un clic puis personnalisez-le avant de l’activer.</p>
-            {presets.map((preset) => (
-              <div key={preset.key} className="auto-preset">
-                <strong>{preset.name}</strong>
-                <p>{preset.description}</p>
-                <button type="button" className="button-secondary" disabled={busyId === preset.key} onClick={() => void addPreset(preset)}>
-                  <Plus size={15} /> Utiliser ce modèle
+          <div className="auto-grid">
+            <div className="card-surface auto-card">
+              <div className="auto-section-head">
+                <h2>Vos scénarios</h2>
+                <button type="button" className="button-secondary" onClick={() => openNewWorkflow()}>
+                  <Plus size={14} /> Créer
                 </button>
               </div>
-            ))}
+
+              {workflows.length === 0 ? (
+                <div className="smtp-empty">
+                  <Zap size={24} />
+                  <p>
+                    Aucun scénario créé pour le moment. Cliquez sur <strong>« Personnaliser »</strong> dans les modèles recommandés à droite pour démarrer en 10 secondes.
+                  </p>
+                </div>
+              ) : (
+                workflows.map((wf) => {
+                  const info = AUTOMATION_TRIGGER_INFO[wf.trigger];
+                  return (
+                    <article key={wf.id} className={`auto-pro-card ${wf.enabled ? 'is-on' : ''}`}>
+                      <div className="auto-item-head">
+                        <div className="auto-item-title-block">
+                          <strong>{wf.name}</strong>
+                          <div className="settings-badges">
+                            <span className={`pill ${wf.enabled ? 'pill-green' : 'pill-neutral'}`}>
+                              {wf.enabled ? 'Actif' : 'En pause'}
+                            </span>
+                            <span className="pill pill-info">{info?.label ?? wf.trigger}</span>
+                            <span className="pill pill-neutral">{listName(wf.listId)}</span>
+                          </div>
+                        </div>
+                        <div className="smtp-account-actions">
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            disabled={busyId === wf.id}
+                            onClick={() => void toggleWorkflow(wf)}
+                          >
+                            {wf.enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+                            {wf.enabled ? 'Pause' : 'Activer'}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn-danger"
+                            aria-label="Supprimer le scénario"
+                            onClick={() => void deleteWorkflow(wf)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {wf.description && <p className="auto-card-desc">{wf.description}</p>}
+
+                      <div className="auto-rule-line">
+                        <Mail size={13} />
+                        <span>
+                          Objet : <strong>{wf.subject}</strong>
+                        </span>
+                      </div>
+                      <div className="auto-rule-line">
+                        <Clock size={13} />
+                        <span>
+                          {info?.usesThreshold
+                            ? `Règle : score d’engagement ≥ ${wf.threshold}/100 (alerte interne)`
+                            : info?.usesDelay
+                              ? `Règle : délai ${formatDelayLabel(wf.delayHours)}`
+                              : 'Règle : envoi automatique dès inscription via formulaire RGPD'}
+                        </span>
+                      </div>
+
+                      <div className="auto-card-stats">
+                        <div>
+                          <span>Contacts éligibles</span>
+                          <strong>{wf.matchingCount.toLocaleString('fr-FR')}</strong>
+                        </div>
+                        <div>
+                          <span>Exécutions</span>
+                          <strong>{wf.totalRuns.toLocaleString('fr-FR')}</strong>
+                        </div>
+                        <div>
+                          <span>Dernière exécution</span>
+                          <strong>{formatDate(wf.lastRunAt)}</strong>
+                        </div>
+                      </div>
+
+                      <div className="auto-card-actions">
+                        <button type="button" className="button-secondary" onClick={() => openEditWorkflow(wf)}>
+                          <Pencil size={13} /> Éditer
+                        </button>
+                        <button type="button" className="button-secondary" onClick={() => void openAudiencePreview(wf)}>
+                          <Users size={13} /> Voir audience ({wf.matchingCount})
+                        </button>
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          disabled={!smtp.ready}
+                          onClick={() => setRunModal({ wf, mode: 'test' })}
+                        >
+                          <Send size={13} /> Tester e-mail
+                        </button>
+                        <button
+                          type="button"
+                          className="button-primary"
+                          disabled={!smtp.ready || wf.matchingCount === 0}
+                          onClick={() => setRunModal({ wf, mode: 'send' })}
+                        >
+                          <Play size={13} /> Exécuter ({wf.matchingCount})
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="card-surface auto-card">
+              <h2>Modèles prêts à l’emploi</h2>
+              <p className="muted-copy">
+                Personnalisez avant de sauvegarder, ou ajoutez directement en un clic.
+              </p>
+              {presets.map((preset) => (
+                <div key={preset.key} className="auto-preset">
+                  <div className="auto-preset-head">
+                    <strong>{preset.name}</strong>
+                    <span className="pill pill-info">{AUTOMATION_TRIGGER_INFO[preset.trigger]?.shortLabel}</span>
+                  </div>
+                  <p>{preset.description}</p>
+                  <div className="auto-preset-actions">
+                    <button
+                      type="button"
+                      className="button-primary"
+                      onClick={() => openNewWorkflow(preset)}
+                    >
+                      <Pencil size={13} /> Personnaliser
+                    </button>
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={busyId === preset.key}
+                      onClick={() => void addPresetDirect(preset)}
+                    >
+                      <Plus size={13} /> Ajouter
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        </>
       )}
 
+      {/* TAB 2: RGPD FORMS */}
       {tab === 'forms' && (
-        <div className="auto-grid">
+        <div className="auto-card-stack">
           <div className="card-surface auto-card">
-            <h2>Formulaires de capture publiés</h2>
+            <div className="auto-section-head">
+              <div>
+                <h2>Formulaires de capture RGPD publiés</h2>
+                <p className="muted-copy">
+                  Chaque inscription ajoute le contact en base, enregistre la preuve de consentement et déclenche automatiquement vos scénarios « Bienvenue » actifs.
+                </p>
+              </div>
+              <button type="button" className="button-primary" onClick={openNewForm}>
+                <Plus size={14} /> Nouveau formulaire
+              </button>
+            </div>
+
             {forms.length === 0 ? (
               <div className="smtp-empty">
                 <FileText size={24} />
-                <p>Créez votre premier formulaire RGPD à droite pour collecter des leads avec consentement traçable.</p>
+                <p>
+                  Aucun formulaire publié. Cliquez sur <strong>« Nouveau formulaire »</strong> pour créer une page d’inscription hébergée sur{' '}
+                  <code>/forms/...</code> et obtenir son code HTML d’intégration.
+                </p>
               </div>
             ) : (
-              forms.map((form) => {
-                const publicUrl = `${origin}/forms/${form.slug}`;
-                const embed = buildEmbedSnippet(origin, form);
-                return (
-                  <div key={form.id} className="auto-item is-on">
-                    <div className="auto-item-head">
-                      <div>
-                        <strong>{form.title}</strong>
-                        <p className="auto-item-meta">URL : <code>/forms/{form.slug}</code> · {form.submissionsCount} inscription(s)</p>
+              <div className="auto-forms-grid">
+                {forms.map((form) => {
+                  const publicUrl = `${origin}/forms/${form.slug}`;
+                  const embed = buildEmbedSnippet(origin, form);
+                  return (
+                    <article key={form.id} className={`auto-pro-card ${form.enabled ? 'is-on' : ''}`}>
+                      <div className="auto-item-head">
+                        <div className="auto-item-title-block">
+                          <strong>{form.title}</strong>
+                          <div className="settings-badges">
+                            <span className={`pill ${form.enabled ? 'pill-green' : 'pill-neutral'}`}>
+                              {form.enabled ? 'En ligne' : 'En pause'}
+                            </span>
+                            <span className="pill pill-info">/forms/{form.slug}</span>
+                            <span className="pill pill-neutral">{listName(form.listId)}</span>
+                          </div>
+                        </div>
+                        <div className="smtp-account-actions">
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            disabled={busyId === form.id}
+                            onClick={() => void toggleForm(form)}
+                          >
+                            {form.enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+                            {form.enabled ? 'Pause' : 'Activer'}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn-danger"
+                            aria-label="Supprimer le formulaire"
+                            onClick={() => void deleteForm(form)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="smtp-account-actions">
+
+                      {form.description && <p className="auto-card-desc">{form.description}</p>}
+
+                      <div className="auto-card-stats">
+                        <div>
+                          <span>Inscriptions réelles</span>
+                          <strong>{form.submissionsCount.toLocaleString('fr-FR')}</strong>
+                        </div>
+                        <div>
+                          <span>Bouton</span>
+                          <strong>{form.buttonLabel}</strong>
+                        </div>
+                        <div>
+                          <span>Créé le</span>
+                          <strong>{formatDate(form.createdAt)}</strong>
+                        </div>
+                      </div>
+
+                      <div className="auto-card-actions">
+                        <button type="button" className="button-secondary" onClick={() => openEditForm(form)}>
+                          <Pencil size={13} /> Éditer
+                        </button>
+                        <button type="button" className="button-secondary" onClick={() => void openSubmissions(form)}>
+                          <Users size={13} /> Inscriptions ({form.submissionsCount})
+                        </button>
                         <Link href={`/forms/${form.slug}`} target="_blank" className="button-secondary">
-                          <ExternalLink size={14} /> Ouvrir
+                          <ExternalLink size={13} /> Ouvrir
                         </Link>
-                        <button type="button" className="button-secondary" onClick={() => setEmbedFormId(embedFormId === form.id ? null : form.id)}>
-                          <Code2 size={14} /> Intégrer
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          onClick={() => setEmbedFormId(embedFormId === form.id ? null : form.id)}
+                        >
+                          <Code2 size={13} /> Code HTML
                         </button>
-                        <button type="button" className="icon-btn-danger" aria-label="Supprimer" onClick={() => void deleteForm(form.id)}>
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button type="button" className="button-ghost" onClick={() => copyText(publicUrl, 'Lien public')}>
-                        <Copy size={14} /> Copier le lien public
-                      </button>
-                    </div>
-                    {embedFormId === form.id && (
-                      <div className="embed-box">
-                        <pre><code>{embed}</code></pre>
-                        <button type="button" className="button-secondary" style={{ marginTop: 8 }} onClick={() => copyText(embed, 'Code HTML')}>
-                          <Copy size={14} /> Copier le code HTML
+                        <button type="button" className="button-ghost" onClick={() => copyText(publicUrl, 'Lien public')}>
+                          <Copy size={13} /> Copier lien
                         </button>
                       </div>
-                    )}
-                  </div>
-                );
-              })
+
+                      {embedFormId === form.id && (
+                        <div className="embed-box">
+                          <pre>
+                            <code>{embed}</code>
+                          </pre>
+                          <button
+                            type="button"
+                            className="button-secondary"
+                            style={{ marginTop: 8 }}
+                            onClick={() => copyText(embed, 'Code HTML')}
+                          >
+                            <Copy size={14} /> Copier le code HTML sécurisé
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
             )}
           </div>
-
-          <form className="card-surface auto-card" onSubmit={(e) => void createForm(e)}>
-            <h2>Nouveau formulaire RGPD</h2>
-            <div className="form-field">
-              <label htmlFor="f-slug">Identifiant d’URL (slug)</label>
-              <input id="f-slug" required value={signupForm.slug} onChange={(e) => setSignupForm((p) => ({ ...p, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') }))} placeholder="devis-auto" />
-            </div>
-            <div className="form-field">
-              <label htmlFor="f-title">Titre public</label>
-              <input id="f-title" required value={signupForm.title} onChange={(e) => setSignupForm((p) => ({ ...p, title: e.target.value }))} />
-            </div>
-            <div className="form-field">
-              <label htmlFor="f-desc">Sous-titre</label>
-              <input id="f-desc" value={signupForm.description} onChange={(e) => setSignupForm((p) => ({ ...p, description: e.target.value }))} />
-            </div>
-            <div className="form-field">
-              <label htmlFor="f-btn">Texte du bouton</label>
-              <input id="f-btn" required value={signupForm.buttonLabel} onChange={(e) => setSignupForm((p) => ({ ...p, buttonLabel: e.target.value }))} />
-            </div>
-            <div className="form-field">
-              <label htmlFor="f-list">Liste de destination (optionnelle)</label>
-              <select id="f-list" value={signupForm.listId} onChange={(e) => setSignupForm((p) => ({ ...p, listId: e.target.value }))}>
-                <option value="">Aucune liste spécifique</option>
-                {lists.map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}
-              </select>
-            </div>
-            <div className="form-field">
-              <label htmlFor="f-consent">Texte de consentement RGPD</label>
-              <textarea id="f-consent" required rows={3} style={{ height: 'auto', padding: 11 }} value={signupForm.consentText} onChange={(e) => setSignupForm((p) => ({ ...p, consentText: e.target.value }))} />
-            </div>
-            <button type="submit" className="button-primary" disabled={creating}>
-              {creating ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
-              Publier le formulaire
-            </button>
-          </form>
         </div>
       )}
 
+      {/* TAB 3: ACTIVITY LOG */}
       {tab === 'activity' && (
         <div className="card-surface auto-card">
-          <h2>Journal d’audit & sécurité (80 derniers événements)</h2>
+          <div className="auto-section-head">
+            <div>
+              <h2>Journal d’audit &amp; sécurité (120 derniers événements)</h2>
+              <p className="muted-copy">Historique réel des envois, modifications, formulaires et actions admin.</p>
+            </div>
+            <div className="auto-log-search">
+              <Search size={14} />
+              <input
+                value={logSearch}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLogSearch(val);
+                  void loadFilteredLogs(logEntity, val);
+                }}
+                placeholder="Rechercher action, acteur…"
+              />
+            </div>
+          </div>
+
+          <div className="auto-filter-chips">
+            <Filter size={13} />
+            {ENTITY_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                className={`auto-chip ${logEntity === f.key ? 'is-active' : ''}`}
+                onClick={() => {
+                  setLogEntity(f.key);
+                  void loadFilteredLogs(f.key, logSearch);
+                }}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           {logs.length === 0 ? (
-            <div className="smtp-empty"><p>Aucune activité enregistrée pour l’instant.</p></div>
+            <div className="smtp-empty">
+              <p>Aucun événement trouvé pour ce filtre.</p>
+            </div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
               <table className="analytics-table">
@@ -476,24 +1054,574 @@ export function AutomationsWorkspace() {
                     <th>Date</th>
                     <th>Acteur</th>
                     <th>Action</th>
-                    <th>Entité</th>
-                    <th>Référence</th>
+                    <th>Module</th>
+                    <th>Détails</th>
                   </tr>
                 </thead>
                 <tbody>
                   {logs.map((log) => (
                     <tr key={log.id}>
-                      <td>{formatDate(log.createdAt)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{formatDate(log.createdAt)}</td>
                       <td>{log.actor}</td>
-                      <td><span className="pill pill-info">{log.action}</span></td>
-                      <td>{log.entity}</td>
-                      <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{log.entityId ?? '—'}</td>
+                      <td>
+                        <span className="pill pill-info">{log.action}</span>
+                      </td>
+                      <td>{log.entity ?? '—'}</td>
+                      <td className="auto-meta-cell">{summarizeMetadata(log.metadata)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* PRO WORKFLOW EDITOR MODAL */}
+      {wfModalOpen && (
+        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Éditeur de scénario" onClick={() => setWfModalOpen(false)}>
+          <div className="dialog-card auto-modal-pro" onClick={(e) => e.stopPropagation()}>
+            <div className="auto-modal-head">
+              <div>
+                <span className="eyebrow text-teal">
+                  <Sparkles size={12} /> {wfDraft.id ? 'MODIFIER LE SCÉNARIO' : 'NOUVEAU SCÉNARIO'}
+                </span>
+                <h2>{wfDraft.id ? wfDraft.name : 'Configurer une automatisation'}</h2>
+              </div>
+              <button type="button" className="icon-btn-close" aria-label="Fermer" onClick={() => setWfModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <form className="auto-modal-body" onSubmit={(e) => void saveWorkflow(e)}>
+              <div className="auto-editor-cols">
+                <div className="auto-editor-fields">
+                  <div className="form-field">
+                    <label htmlFor="m-wf-name">Nom du scénario *</label>
+                    <input
+                      id="m-wf-name"
+                      required
+                      value={wfDraft.name}
+                      onChange={(e) => setWfDraft((p) => ({ ...p, name: e.target.value }))}
+                      placeholder="Ex. Bienvenue nouveaux inscrits auto"
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="m-wf-desc">Description interne (facultative)</label>
+                    <input
+                      id="m-wf-desc"
+                      value={wfDraft.description}
+                      onChange={(e) => setWfDraft((p) => ({ ...p, description: e.target.value }))}
+                      placeholder="Expliquez l’objectif de ce scénario"
+                    />
+                  </div>
+
+                  <div className="settings-form-grid">
+                    <div className="form-field">
+                      <label htmlFor="m-wf-trigger">Déclencheur *</label>
+                      <select
+                        id="m-wf-trigger"
+                        value={wfDraft.trigger}
+                        onChange={(e) => setWfDraft((p) => ({ ...p, trigger: e.target.value as AutomationTrigger }))}
+                      >
+                        {Object.entries(AUTOMATION_TRIGGER_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="m-wf-list">Liste ciblée</label>
+                      <select
+                        id="m-wf-list"
+                        value={wfDraft.listId}
+                        onChange={(e) => setWfDraft((p) => ({ ...p, listId: e.target.value }))}
+                      >
+                        <option value="">Tous les contacts actifs</option>
+                        {lists.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="auto-trigger-hint">
+                    <strong>Comment ça fonctionne :</strong> {draftTriggerInfo.when}
+                  </div>
+
+                  {draftTriggerInfo.usesDelay && (
+                    <div className="form-field">
+                      <label htmlFor="m-wf-delay">{draftTriggerInfo.delayLabel}</label>
+                      <input
+                        id="m-wf-delay"
+                        type="number"
+                        min={0}
+                        max={8760}
+                        value={wfDraft.delayHours}
+                        onChange={(e) => setWfDraft((p) => ({ ...p, delayHours: Number(e.target.value) }))}
+                      />
+                      <div className="auto-quick-chips">
+                        {DELAY_QUICK_PICKS.map((pick) => (
+                          <button
+                            key={pick.hours}
+                            type="button"
+                            className={`auto-chip ${wfDraft.delayHours === pick.hours ? 'is-active' : ''}`}
+                            onClick={() => setWfDraft((p) => ({ ...p, delayHours: pick.hours }))}
+                          >
+                            {pick.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {draftTriggerInfo.usesThreshold && (
+                    <div className="form-field">
+                      <label htmlFor="m-wf-threshold">
+                        Seuil d’engagement minimal : <strong>{wfDraft.threshold} / 100</strong>
+                      </label>
+                      <input
+                        id="m-wf-threshold"
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={wfDraft.threshold}
+                        onChange={(e) => setWfDraft((p) => ({ ...p, threshold: Number(e.target.value) }))}
+                      />
+                    </div>
+                  )}
+
+                  <div className="form-field">
+                    <label htmlFor="m-wf-subject">Objet de l’e-mail *</label>
+                    <input
+                      id="m-wf-subject"
+                      required
+                      value={wfDraft.subject}
+                      onChange={(e) => setWfDraft((p) => ({ ...p, subject: e.target.value }))}
+                      placeholder="Bonjour {{prenom}}, voici votre suivi"
+                    />
+                  </div>
+
+                  <div className="form-field">
+                    <label htmlFor="m-wf-body">Message *</label>
+                    <div className="auto-var-chips">
+                      <span>Insérer :</span>
+                      {['{{prenom}}', '{{nom}}', '{{email}}'].map((tok) => (
+                        <button key={tok} type="button" onClick={() => insertVar(tok)}>
+                          {tok}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      id="m-wf-body"
+                      required
+                      rows={6}
+                      style={{ height: 'auto', padding: 11 }}
+                      value={wfDraft.bodyText}
+                      onChange={(e) => setWfDraft((p) => ({ ...p, bodyText: e.target.value }))}
+                    />
+                  </div>
+
+                  <label className="auto-toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={wfDraft.enabled}
+                      onChange={(e) => setWfDraft((p) => ({ ...p, enabled: e.target.checked }))}
+                    />
+                    <span>Activer ce scénario immédiatement après enregistrement</span>
+                  </label>
+                </div>
+
+                {/* Live Email Preview */}
+                <div className="auto-preview-pane">
+                  <div className="auto-preview-head">
+                    <Eye size={14} /> Aperçu exemple (Camille Martin)
+                  </div>
+                  <div className="auto-email-preview">
+                    <div className="auto-email-meta">
+                      <div>
+                        <span>De :</span> {smtp.fromEmail || 'expediteur@assurialis.fr'}
+                      </div>
+                      <div>
+                        <span>Objet :</span> <strong>{renderAutomationText(wfDraft.subject || '—', SAMPLE_PREVIEW)}</strong>
+                      </div>
+                    </div>
+                    <div className="auto-email-body">
+                      <div className="auto-email-brand">ASSURIALIS</div>
+                      {renderAutomationText(wfDraft.bodyText || '', SAMPLE_PREVIEW)
+                        .split(/\n{2,}/)
+                        .map((para, idx) => (
+                          <p key={idx}>{para}</p>
+                        ))}
+                      <div className="auto-email-footer">
+                        Assurialis · L’assurance en toute confiance
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="auto-modal-foot">
+                <button type="button" className="button-secondary" onClick={() => setWfModalOpen(false)}>
+                  Annuler
+                </button>
+                <button type="submit" className="button-primary" disabled={saving}>
+                  {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
+                  {wfDraft.id ? 'Enregistrer les modifications' : 'Créer le scénario'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* AUDIENCE PREVIEW MODAL */}
+      {previewWf && (
+        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Audience éligible" onClick={() => setPreviewWf(null)}>
+          <div className="dialog-card auto-modal-md" onClick={(e) => e.stopPropagation()}>
+            <div className="auto-modal-head">
+              <div>
+                <span className="eyebrow text-teal">AUDIENCE EN TEMPS RÉEL</span>
+                <h2>{previewWf.name}</h2>
+              </div>
+              <button type="button" className="icon-btn-close" aria-label="Fermer" onClick={() => setPreviewWf(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="auto-modal-body">
+              <div className="auto-trigger-hint">{previewRule}</div>
+              {previewLoading ? (
+                <div className="smtp-empty">
+                  <LoaderCircle size={20} className="campaign-spin" /> Chargement de la base…
+                </div>
+              ) : previewContacts.length === 0 ? (
+                <div className="smtp-empty">
+                  <Users size={22} />
+                  <p>Aucun contact actif ne correspond actuellement à ce déclencheur.</p>
+                </div>
+              ) : (
+                <>
+                  <p className="muted-copy">
+                    <strong>{previewTotal.toLocaleString('fr-FR')}</strong> contact(s) correspondant(s)
+                    {previewTotal > previewContacts.length ? ` (affichage des ${previewContacts.length} premiers)` : ''}.
+                  </p>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="analytics-table">
+                      <thead>
+                        <tr>
+                          <th>E-mail</th>
+                          <th>Nom</th>
+                          <th>Score</th>
+                          <th>Source</th>
+                          <th>Créé le</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewContacts.map((c) => (
+                          <tr key={c.id}>
+                            <td>{c.email}</td>
+                            <td>{[c.prenom, c.nom].filter(Boolean).join(' ') || '—'}</td>
+                            <td>{c.engagementScore}/100</td>
+                            <td>{c.consentSource ?? '—'}</td>
+                            <td>{formatDate(c.createdAt)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+              <div className="auto-modal-foot">
+                <button type="button" className="button-secondary" onClick={() => setPreviewWf(null)}>
+                  Fermer
+                </button>
+                {previewTotal > 0 && smtp.ready && (
+                  <button
+                    type="button"
+                    className="button-primary"
+                    onClick={() => {
+                      const wf = previewWf;
+                      setPreviewWf(null);
+                      setRunModal({ wf, mode: 'send' });
+                    }}
+                  >
+                    <Play size={14} /> Exécuter maintenant ({previewTotal})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RUN / TEST MODAL */}
+      {runModal && (
+        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Exécution du scénario" onClick={() => setRunModal(null)}>
+          <div className="dialog-card auto-modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="auto-modal-head">
+              <div>
+                <span className="eyebrow text-teal">
+                  {runModal.mode === 'test' ? 'ENVOI DE TEST RÉEL' : 'EXÉCUTION EN DIRECT'}
+                </span>
+                <h2>{runModal.wf.name}</h2>
+              </div>
+              <button type="button" className="icon-btn-close" aria-label="Fermer" onClick={() => setRunModal(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="auto-modal-body">
+              {runModal.mode === 'test' ? (
+                <>
+                  <p className="muted-copy">
+                    Envoie 1 e-mail préfixé <code>[TEST]</code> via <strong>{smtp.fromEmail}</strong> avec des variables d’exemple (sans toucher à vos contacts).
+                  </p>
+                  <div className="form-field">
+                    <label htmlFor="run-test-email">Adresse de destination du test</label>
+                    <input
+                      id="run-test-email"
+                      type="email"
+                      required
+                      value={testEmail}
+                      onChange={(e) => setTestEmail(e.target.value)}
+                      placeholder="votre.email@exemple.fr"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="auto-trigger-hint">
+                    {AUTOMATION_TRIGGER_INFO[runModal.wf.trigger]?.isInternalAlert
+                      ? `Un e-mail récapitulatif contenant les ${runModal.wf.matchingCount} lead(s) chaud(s) détecté(s) vous sera envoyé.`
+                      : `Envoi réel via ${smtp.fromEmail} jusqu’à ${Math.min(runModal.wf.matchingCount, maxRecipients)} contact(s) actif(s) éligible(s).`}
+                  </div>
+                  {!AUTOMATION_TRIGGER_INFO[runModal.wf.trigger]?.isInternalAlert && (
+                    <div className="form-field">
+                      <label htmlFor="run-max">Plafond de sécurité par exécution : {maxRecipients}</label>
+                      <input
+                        id="run-max"
+                        type="range"
+                        min={1}
+                        max={50}
+                        value={maxRecipients}
+                        onChange={(e) => setMaxRecipients(Number(e.target.value))}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="auto-modal-foot">
+                <button type="button" className="button-secondary" onClick={() => setRunModal(null)}>
+                  Annuler
+                </button>
+                <button type="button" className="button-primary" disabled={running} onClick={() => void executeRun()}>
+                  {running ? <LoaderCircle size={15} className="campaign-spin" /> : <Send size={15} />}
+                  {runModal.mode === 'test' ? 'Envoyer le test' : 'Confirmer & envoyer'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PRO FORM EDITOR MODAL */}
+      {formModalOpen && (
+        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Éditeur de formulaire RGPD" onClick={() => setFormModalOpen(false)}>
+          <div className="dialog-card auto-modal-pro" onClick={(e) => e.stopPropagation()}>
+            <div className="auto-modal-head">
+              <div>
+                <span className="eyebrow text-teal">
+                  {formDraft.id ? 'MODIFIER LE FORMULAIRE' : 'NOUVEAU FORMULAIRE RGPD'}
+                </span>
+                <h2>{formDraft.title || 'Formulaire d’inscription'}</h2>
+              </div>
+              <button type="button" className="icon-btn-close" aria-label="Fermer" onClick={() => setFormModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form className="auto-modal-body" onSubmit={(e) => void saveForm(e)}>
+              <div className="auto-editor-cols">
+                <div className="auto-editor-fields">
+                  <div className="settings-form-grid">
+                    <div className="form-field">
+                      <label htmlFor="m-f-slug">Identifiant URL (slug) *</label>
+                      <input
+                        id="m-f-slug"
+                        required
+                        value={formDraft.slug}
+                        onChange={(e) =>
+                          setFormDraft((p) => ({
+                            ...p,
+                            slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'),
+                          }))
+                        }
+                        placeholder="devis-auto"
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="m-f-list">Liste de destination</label>
+                      <select
+                        id="m-f-list"
+                        value={formDraft.listId}
+                        onChange={(e) => setFormDraft((p) => ({ ...p, listId: e.target.value }))}
+                      >
+                        <option value="">Aucune liste spécifique</option>
+                        {lists.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="m-f-title">Titre public *</label>
+                    <input
+                      id="m-f-title"
+                      required
+                      value={formDraft.title}
+                      onChange={(e) => setFormDraft((p) => ({ ...p, title: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="m-f-desc">Sous-titre</label>
+                    <input
+                      id="m-f-desc"
+                      value={formDraft.description}
+                      onChange={(e) => setFormDraft((p) => ({ ...p, description: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="m-f-btn">Texte du bouton *</label>
+                    <input
+                      id="m-f-btn"
+                      required
+                      value={formDraft.buttonLabel}
+                      onChange={(e) => setFormDraft((p) => ({ ...p, buttonLabel: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="m-f-consent">Texte de consentement RGPD *</label>
+                    <textarea
+                      id="m-f-consent"
+                      required
+                      rows={3}
+                      style={{ height: 'auto', padding: 11 }}
+                      value={formDraft.consentText}
+                      onChange={(e) => setFormDraft((p) => ({ ...p, consentText: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="m-f-success">Message affiché après inscription *</label>
+                    <input
+                      id="m-f-success"
+                      required
+                      value={formDraft.successMessage}
+                      onChange={(e) => setFormDraft((p) => ({ ...p, successMessage: e.target.value }))}
+                    />
+                  </div>
+                  <label className="auto-toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={formDraft.enabled}
+                      onChange={(e) => setFormDraft((p) => ({ ...p, enabled: e.target.checked }))}
+                    />
+                    <span>Formulaire actif (visible sur /forms/{formDraft.slug || '...'})</span>
+                  </label>
+                </div>
+
+                {/* Live Form Preview */}
+                <div className="auto-preview-pane">
+                  <div className="auto-preview-head">
+                    <Eye size={14} /> Aperçu visiteur public
+                  </div>
+                  <div className="auto-form-preview">
+                    <div className="auto-email-brand">ASSURIALIS</div>
+                    <h3>{formDraft.title || 'Titre du formulaire'}</h3>
+                    {formDraft.description && <p>{formDraft.description}</p>}
+                    <div className="auto-fp-input">Prénom</div>
+                    <div className="auto-fp-input">Nom</div>
+                    <div className="auto-fp-input">Adresse e-mail *</div>
+                    <div className="auto-fp-consent">
+                      <span className="auto-fp-box" />
+                      <span>{formDraft.consentText || 'Texte de consentement RGPD'}</span>
+                    </div>
+                    <div className="auto-fp-btn">{formDraft.buttonLabel || 'Je m’inscris'}</div>
+                    <small>URL : /forms/{formDraft.slug || '...'}</small>
+                  </div>
+                </div>
+              </div>
+              <div className="auto-modal-foot">
+                <button type="button" className="button-secondary" onClick={() => setFormModalOpen(false)}>
+                  Annuler
+                </button>
+                <button type="submit" className="button-primary" disabled={saving}>
+                  {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
+                  {formDraft.id ? 'Enregistrer' : 'Publier le formulaire'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SUBMISSIONS MODAL */}
+      {subsForm && (
+        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Inscriptions du formulaire" onClick={() => setSubsForm(null)}>
+          <div className="dialog-card auto-modal-md" onClick={(e) => e.stopPropagation()}>
+            <div className="auto-modal-head">
+              <div>
+                <span className="eyebrow text-teal">INSCRIPTIONS RÉELLES · /forms/{subsForm.slug}</span>
+                <h2>{subsForm.title}</h2>
+              </div>
+              <button type="button" className="icon-btn-close" aria-label="Fermer" onClick={() => setSubsForm(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="auto-modal-body">
+              {subsLoading ? (
+                <div className="smtp-empty">
+                  <LoaderCircle size={20} className="campaign-spin" /> Chargement…
+                </div>
+              ) : subsRows.length === 0 ? (
+                <div className="smtp-empty">
+                  <Users size={22} />
+                  <p>Aucune inscription enregistrée sur ce formulaire pour le moment.</p>
+                </div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="analytics-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>E-mail</th>
+                        <th>Prénom</th>
+                        <th>Nom</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {subsRows.map((s) => (
+                        <tr key={s.id}>
+                          <td>{formatDate(s.createdAt)}</td>
+                          <td>{s.email}</td>
+                          <td>{s.prenom || '—'}</td>
+                          <td>{s.nom || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="auto-modal-foot">
+                <button type="button" className="button-secondary" onClick={() => setSubsForm(null)}>
+                  Fermer
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </motion.div>

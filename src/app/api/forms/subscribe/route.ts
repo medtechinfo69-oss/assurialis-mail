@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { isDisposableEmail, isRoleAddress, isValidEmail, normalizeEmail } from '@/lib/contacts';
+import { dispatchWelcomeAutomationsForContact } from '@/lib/automation-runner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,14 +82,26 @@ export async function POST(request: NextRequest) {
       where: { id: form.id },
       data: { submissionsCount: { increment: 1 } },
     }),
-    prisma.automationWorkflow.updateMany({
-      where: { enabled: true, trigger: 'CONTACT_CREATED' },
-      data: { totalRuns: { increment: 1 }, lastRunAt: now },
-    }),
     prisma.activityLog.create({
-      data: { actor: 'public-form', action: 'form.submission', entity: 'SignupForm', entityId: form.id, metadata: { email, slug: form.slug } },
+      data: {
+        actor: 'public-form',
+        action: 'form.submission',
+        entity: 'SignupForm',
+        entityId: form.id,
+        metadata: { email, slug: form.slug },
+      },
     }),
   ]);
+
+  // Actually send enabled CONTACT_CREATED welcome automations via active SMTP (zero fake counters).
+  after(async () => {
+    await dispatchWelcomeAutomationsForContact({
+      email,
+      prenom,
+      nom,
+      listId: form.listId,
+    }).catch((err) => console.warn('Welcome dispatch failed:', err instanceof Error ? err.message : 'unknown'));
+  });
 
   if (!isJson) {
     return NextResponse.redirect(new URL(`/forms/${encodeURIComponent(form.slug)}?ok=1`, request.url), { status: 303 });
