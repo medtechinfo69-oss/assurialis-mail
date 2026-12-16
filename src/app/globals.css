@@ -4690,6 +4690,147 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
   color: #0B2A5B;
 }
 
+/* Real-Time SMTP Verification & Start/Stop Controls */
+.smtp-live-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 10px 0 14px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 1px solid #d7e3ef;
+  background: #f4f8fc;
+  color: #2f4662;
+}
+
+.smtp-live-status svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.smtp-live-status code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(11, 42, 91, 0.08);
+  font-size: 11.5px;
+}
+
+.smtp-live-status.is-checking {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+
+.smtp-live-status.is-ok {
+  border-color: #86efac;
+  background: #ecfdf5;
+  color: #14532d;
+}
+
+.smtp-live-status.is-error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.smtp-field-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #4b627d;
+}
+
+.smtp-field-hint code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e6f5f7;
+  color: #0a7984;
+  font-weight: 700;
+}
+
+.smtp-inline-helper-btn {
+  margin-top: 6px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid #bcd4e6;
+  background: #f4f9fd;
+  color: #0B2A5B;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.smtp-inline-helper-btn:hover {
+  background: #e6f2fb;
+}
+
+.smtp-realtime-test-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #d5e2ef;
+}
+
+.smtp-endpoint-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #f1f6fb;
+  color: #2f4662;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.smtp-verify-inline-btn {
+  font-size: 12.5px !important;
+  padding: 8px 13px !important;
+}
+
+.smtp-rule-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f3f7fb;
+  border: 1px solid #d7e3ef;
+  font-size: 12px;
+  color: #2d445f;
+}
+
+.pill-amber {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.pill-danger-soft {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.smtp-start-btn {
+  padding: 8px 13px !important;
+  font-size: 13px !important;
+}
+
+.smtp-stop-btn {
+  padding: 8px 13px !important;
+  font-size: 13px !important;
+  color: #7f1d1d !important;
+  border-color: #f3c4c4 !important;
+}
+
+
 
 
 

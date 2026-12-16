@@ -105,15 +105,17 @@ export async function sendSmtpCampaignEmail({
     ...headers,
     'Message-ID': `<${messageId}>`,
   });
+  const cleanHost = host.trim().toLowerCase();
+  const isSsl = port === 465;
   const client = new SMTPClient({
-    host,
+    host: cleanHost,
     port,
     user,
     password,
-    ssl: port === 465,
-    tls: port !== 465,
+    ssl: isSsl ? { servername: cleanHost } : false,
+    tls: !isSsl ? { servername: cleanHost } : false,
     timeout: 8_000,
-    authentication: ['PLAIN', 'LOGIN'],
+    authentication: ['CRAM-MD5', 'PLAIN', 'LOGIN'],
   });
   try {
     await client.sendAsync(message);

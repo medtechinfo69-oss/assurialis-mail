@@ -22,6 +22,7 @@ import {
   Mail,
   MailPlus,
   Pencil,
+  Play,
   Check,
   Globe,
   Plus,
@@ -30,10 +31,12 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  Square,
   Star,
   Trash2,
   UserCog,
   X,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SafeSmtpAccount, SmtpPreset, SmtpPresetKey } from '@/lib/email/smtp-accounts';
@@ -365,7 +368,7 @@ function defaultForm(preset?: SmtpPreset): AccountForm {
     replyTo: '',
     dailyLimit: preset?.dailyLimit ?? 400,
     isDefault: false,
-    isEnabled: true,
+    isEnabled: false,
   };
 }
 
@@ -377,7 +380,14 @@ function formatDate(value: string | null) {
 }
 
 function isSimpleProvider(key: SmtpPresetKey) {
-  return key === 'gmail' || key === 'outlook' || key === 'yahoo' || key === 'workspace';
+  return key === 'gmail' || key === 'outlook' || key === 'yahoo' || key === 'workspace' || key === 'ovh';
+}
+
+function normalizeSmtpPassword(key: SmtpPresetKey, raw: string) {
+  if (key === 'gmail' || key === 'workspace' || key === 'yahoo' || key === 'outlook') {
+    return raw.replace(/\s+/g, '');
+  }
+  return raw.trim();
 }
 
 export function SettingsWorkspace() {
@@ -398,6 +408,9 @@ export function SettingsWorkspace() {
   const [showSmtpPw, setShowSmtpPw] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingMode, setSavingMode] = useState<'draft' | 'activate' | null>(null);
+  const [verifyState, setVerifyState] = useState<{ status: 'idle' | 'checking' | 'ok' | 'error'; message?: string; latencyMs?: number }>({ status: 'idle' });
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingEnv, setTestingEnv] = useState(false);
   const [testTo, setTestTo] = useState('');
@@ -529,8 +542,9 @@ export function SettingsWorkspace() {
     const preset = data?.presets.find((p) => p.key === presetKey);
     setEditingId(null);
     setForm(defaultForm(preset));
+    setVerifyState({ status: 'idle' });
     setShowSmtpPw(false);
-    setShowAdvanced(!isSimpleProvider(presetKey));
+    setShowAdvanced(!preset?.host);
     setModalOpen(true);
   }
 
@@ -552,6 +566,13 @@ export function SettingsWorkspace() {
       isDefault: account.isDefault,
       isEnabled: account.isEnabled,
     });
+    if (account.lastTestError) {
+      setVerifyState({ status: 'error', message: account.lastTestError });
+    } else if (account.isEnabled && account.lastTestedAt) {
+      setVerifyState({ status: 'ok', message: `Vérifié le ${formatDate(account.lastTestedAt)} — compte actif.` });
+    } else {
+      setVerifyState({ status: 'idle' });
+    }
     setShowSmtpPw(false);
     setShowAdvanced(false);
     setModalOpen(true);
@@ -559,51 +580,155 @@ export function SettingsWorkspace() {
 
   function applyPreset(presetKey: SmtpPresetKey) {
     const preset = data?.presets.find((p) => p.key === presetKey);
+    setVerifyState({ status: 'idle' });
     setForm((curr) => ({
       ...curr,
       providerPreset: presetKey,
-      host: preset?.host ?? curr.host,
+      host: preset?.host ?? '',
       port: preset?.port ?? curr.port,
       dailyLimit: preset?.dailyLimit ?? curr.dailyLimit,
       username: preset?.defaultUsername
         ? preset.defaultUsername
-        : isSimpleProvider(presetKey)
-          ? (curr.fromEmail || '')
-          : (curr.username === 'apikey' || curr.username === 'resend' ? '' : curr.username),
+        : (preset?.mirrorFromEmail || isSimpleProvider(presetKey))
+          ? (curr.fromEmail.trim().toLowerCase() || '')
+          : '',
       label: editingId ? curr.label : (presetKey === 'gmail' ? 'Gmail secondaire' : preset?.label.split('(')[0]?.trim() || curr.label),
     }));
-    if (!isSimpleProvider(presetKey)) setShowAdvanced(true);
+    if (!preset?.host) setShowAdvanced(true);
   }
 
-  async function saveAccount(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSaving(true);
+  async function verifyLiveInModal() {
+    const cleanHost = form.host.trim().toLowerCase();
+    const cleanUser = form.username.trim() || (isSimpleProvider(form.providerPreset) ? form.fromEmail.trim().toLowerCase() : '');
+    const normalizedPw = normalizeSmtpPassword(form.providerPreset, form.password);
+    if (!cleanHost) {
+      setVerifyState({ status: 'error', message: 'Indiquez le serveur SMTP (hôte) avant de tester.' });
+      setShowAdvanced(true);
+      return;
+    }
+    if (!cleanUser) {
+      setVerifyState({ status: 'error', message: 'Renseignez l’identifiant SMTP requis pour ce fournisseur.' });
+      return;
+    }
+    if (!normalizedPw && editingId) {
+      setVerifyState({ status: 'checking' });
+      try {
+        const res = await fetch(`/api/settings/smtp/${editingId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            providerPreset: form.providerPreset,
+            host: cleanHost,
+            port: Number(form.port),
+            username: cleanUser,
+            fromEmail: form.fromEmail,
+            fromName: form.fromName,
+            label: form.label,
+            dailyLimit: Number(form.dailyLimit),
+            replyTo: form.replyTo,
+            verifyAndActivate: true,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setVerifyState({ status: 'error', message: typeof json.error === 'string' ? json.error : 'Échec de vérification.' });
+          await load();
+          return;
+        }
+        setForm((curr) => ({ ...curr, isEnabled: true }));
+        setVerifyState({ status: 'ok', latencyMs: json.latencyMs, message: `Connexion réussie en ${json.latencyMs ?? '—'} ms — compte actif !` });
+        toast.success('Expéditeur vérifié et activé en temps réel !');
+        await load();
+      } catch (error) {
+        setVerifyState({ status: 'error', message: error instanceof Error ? error.message : 'Erreur réseau.' });
+      }
+      return;
+    }
+    if (normalizedPw.length < 4) {
+      setVerifyState({ status: 'error', message: 'Saisissez le mot de passe d’application ou la clé API SMTP (min. 4 caractères).' });
+      return;
+    }
+
+    setVerifyState({ status: 'checking' });
     try {
-      const normalizedPw = isSimpleProvider(form.providerPreset)
-        ? form.password.replace(/\s+/g, '')
-        : form.password;
-      const usernameVal = form.username.trim() || form.fromEmail.trim().toLowerCase();
+      const res = await fetch('/api/settings/smtp/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          providerPreset: form.providerPreset,
+          host: cleanHost,
+          port: Number(form.port),
+          username: cleanUser,
+          password: normalizedPw,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        setVerifyState({ status: 'error', message: typeof json.error === 'string' ? json.error : 'Connexion refusée.' });
+        return;
+      }
+      setVerifyState({
+        status: 'ok',
+        latencyMs: json.latencyMs,
+        message: json.message || `Connexion réussie en ${json.latencyMs} ms — prêt à activer !`,
+      });
+    } catch (error) {
+      setVerifyState({ status: 'error', message: error instanceof Error ? error.message : 'Erreur lors de la vérification.' });
+    }
+  }
+
+  async function saveAccount(event: FormEvent<HTMLFormElement>, mode: 'draft' | 'activate' = 'activate') {
+    event.preventDefault();
+    const cleanHost = form.host.trim().toLowerCase();
+    const cleanUser = form.username.trim() || (isSimpleProvider(form.providerPreset) ? form.fromEmail.trim().toLowerCase() : '');
+    const normalizedPw = normalizeSmtpPassword(form.providerPreset, form.password);
+
+    if (!cleanHost) {
+      setShowAdvanced(true);
+      setVerifyState({ status: 'error', message: 'Le nom d’hôte SMTP est requis.' });
+      return;
+    }
+    if (!cleanUser) {
+      setVerifyState({ status: 'error', message: 'L’identifiant SMTP est requis pour ce fournisseur.' });
+      return;
+    }
+    if (!editingId && normalizedPw.length < 4) {
+      setVerifyState({ status: 'error', message: 'Saisissez le mot de passe d’application ou la clé API SMTP.' });
+      return;
+    }
+
+    setSaving(true);
+    setSavingMode(mode);
+    if (mode === 'activate') {
+      setVerifyState({ status: 'checking' });
+    }
+    try {
+      const verifyAndActivate = mode === 'activate';
       const payload = editingId
         ? {
             label: form.label,
             providerPreset: form.providerPreset,
-            host: form.host,
+            host: cleanHost,
             port: Number(form.port),
-            username: usernameVal,
-            ...(normalizedPw.trim() ? { password: normalizedPw } : {}),
+            username: cleanUser,
+            ...(normalizedPw ? { password: normalizedPw } : {}),
             fromEmail: form.fromEmail,
             fromName: form.fromName,
             replyTo: form.replyTo,
             dailyLimit: Number(form.dailyLimit),
             isDefault: form.isDefault,
-            isEnabled: form.isEnabled,
+            isEnabled: verifyAndActivate ? true : false,
+            verifyAndActivate,
           }
         : {
             ...form,
-            username: usernameVal,
+            host: cleanHost,
+            username: cleanUser,
             port: Number(form.port),
             dailyLimit: Number(form.dailyLimit),
             password: normalizedPw,
+            isEnabled: false,
+            verifyAndActivate,
           };
       const res = await fetch(editingId ? `/api/settings/smtp/${editingId}` : '/api/settings/smtp', {
         method: editingId ? 'PATCH' : 'POST',
@@ -611,14 +736,56 @@ export function SettingsWorkspace() {
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Enregistrement impossible.');
-      toast.success(editingId ? 'Compte e-mail mis à jour avec succès.' : 'Nouvelle adresse d’envoi ajoutée !');
+      if (!res.ok) {
+        const msg = typeof json.error === 'string' ? json.error : 'Enregistrement impossible.';
+        setVerifyState({ status: 'error', message: msg });
+        if (editingId) await load();
+        throw new Error(msg);
+      }
+      if (json.verified) {
+        toast.success(`Expéditeur vérifié et démarré (Actif)${json.latencyMs ? ` en ${json.latencyMs} ms` : ''} !`);
+      } else {
+        toast.success(editingId ? 'Modifications enregistrées (compte Inactif jusqu’au test).' : 'Expéditeur enregistré en Inactif — cliquez sur « Démarrer » après vérification.');
+      }
       setModalOpen(false);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erreur lors de l’enregistrement.');
+      toast.error(mode === 'activate' ? 'Activation bloquée (accès invalide)' : 'Erreur d’enregistrement', {
+        description: error instanceof Error ? error.message : 'Vérifiez les informations saisies.',
+      });
     } finally {
       setSaving(false);
+      setSavingMode(null);
+    }
+  }
+
+  async function toggleAccountActive(account: SafeSmtpAccount, activate: boolean) {
+    setTogglingId(account.id);
+    try {
+      const res = await fetch(`/api/settings/smtp/${account.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(
+          activate ? { verifyAndActivate: true } : { isEnabled: false },
+        ),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(typeof json.error === 'string' ? json.error : 'Action impossible.');
+      }
+      if (activate) {
+        toast.success(`${account.fromEmail} vérifié et démarré (Actif)${json.latencyMs ? ` · ${json.latencyMs} ms` : ''} !`);
+      } else {
+        toast.success(`${account.fromEmail} mis en Inactif.`);
+      }
+      await load();
+    } catch (error) {
+      toast.error(activate ? 'Impossible de démarrer (accès refusé)' : 'Erreur', {
+        description: error instanceof Error ? error.message : 'Vérifiez les identifiants SMTP.',
+      });
+      await load();
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -691,7 +858,7 @@ export function SettingsWorkspace() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Échec du test.');
-      toast.success(`Test réussi depuis ${account.fromEmail} !`);
+      toast.success(`Test réussi — ${account.fromEmail} est vérifié et actif !`);
       await load();
     } catch (error) {
       toast.error('Échec du test SMTP', { description: error instanceof Error ? error.message : 'Vérifiez vos identifiants.' });
@@ -868,13 +1035,17 @@ export function SettingsWorkspace() {
                       <strong>{account.fromName} · {account.fromEmail}</strong>
                       {account.isDefault && <span className="account-badge badge-default"><Star size={11} /> Par défaut</span>}
                       {account.isEnabled ? (
-                        <span className="pill pill-green">Actif</span>
+                        <span className="pill pill-green">
+                          {account.lastTestedAt && !account.lastTestError ? 'Actif · Vérifié' : 'Actif'}
+                        </span>
+                      ) : account.lastTestError ? (
+                        <span className="pill pill-danger-soft">Inactif · Erreur</span>
                       ) : (
-                        <span className="pill pill-neutral">Désactivé</span>
+                        <span className="pill pill-amber">Inactif · À vérifier</span>
                       )}
                     </div>
                     <p>
-                      <b>{account.label}</b> · {account.host}:{account.port} · Plafond <strong>{account.dailyLimit.toLocaleString('fr-FR')}</strong>/jour
+                      <b>{account.label}</b> · {account.host}:{account.port} · Login : <code>{account.username}</code> · Plafond <strong>{account.dailyLimit.toLocaleString('fr-FR')}</strong>/jour
                       {(() => {
                         const liveAcc = live?.smtp.accounts.find((a) => a.id === account.id);
                         if (!liveAcc) return null;
@@ -887,15 +1058,34 @@ export function SettingsWorkspace() {
                         );
                       })()}
                     </p>
-                    <small className={account.lastTestError ? 'test-err' : account.lastTestedAt ? 'test-ok' : ''}>
+                    <small className={account.lastTestError ? 'test-err' : account.lastTestedAt && account.isEnabled ? 'test-ok' : ''}>
                       {account.lastTestError
-                        ? `Dernier test en échec (${formatDate(account.lastTestedAt)}) : ${account.lastTestError}`
+                        ? `Accès refusé (${formatDate(account.lastTestedAt)}) : ${account.lastTestError}`
                         : account.lastTestedAt
-                          ? `Test réussi le ${formatDate(account.lastTestedAt)}`
-                          : 'Prêt — cliquez sur « Tester » pour vérifier la connexion'}
+                          ? `Vérifié en temps réel le ${formatDate(account.lastTestedAt)}`
+                          : 'Inactif — cliquez sur « Démarrer » pour vérifier l’accès SMTP et l’activer'}
                     </small>
                   </div>
                   <div className="settings-account-actions">
+                    {account.isEnabled ? (
+                      <button
+                        type="button"
+                        className="button-secondary smtp-stop-btn"
+                        onClick={() => void toggleAccountActive(account, false)}
+                        disabled={togglingId === account.id}
+                      >
+                        {togglingId === account.id ? <LoaderCircle size={14} className="campaign-spin" /> : <Square size={13} />} Arrêter
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="button-primary smtp-start-btn"
+                        onClick={() => void toggleAccountActive(account, true)}
+                        disabled={togglingId === account.id}
+                      >
+                        {togglingId === account.id ? <LoaderCircle size={14} className="campaign-spin" /> : <Play size={13} />} Démarrer
+                      </button>
+                    )}
                     <button type="button" className="button-secondary" onClick={() => void testAccount(account)} disabled={testingId === account.id}>
                       {testingId === account.id ? <LoaderCircle size={14} className="campaign-spin" /> : <Send size={14} />} Tester
                     </button>
@@ -1441,7 +1631,7 @@ export function SettingsWorkspace() {
               </button>
             </div>
 
-            <form onSubmit={(e) => void saveAccount(e)} className="smtp-modal-form">
+            <form onSubmit={(e) => void saveAccount(e, 'activate')} className="smtp-modal-form">
               <div className="smtp-studio-grid">
                 {/* Left Column: Provider Selector + Step-by-Step Guide */}
                 <div className="smtp-studio-col">
@@ -1525,8 +1715,34 @@ export function SettingsWorkspace() {
                   <div className="smtp-section-card">
                     <div className="smtp-step-label">
                       <span className="smtp-step-num">2</span>
-                      <span>Renseignez votre adresse et mot de passe</span>
+                      <span>Accès réel du fournisseur &amp; vérification</span>
                     </div>
+
+                    {/* Live Real-Time Verification Status Banner */}
+                    <div className={`smtp-live-status is-${verifyState.status}`}>
+                      {verifyState.status === 'checking' ? (
+                        <>
+                          <LoaderCircle size={15} className="campaign-spin" />
+                          <span>Vérification SMTP en temps réel vers <code>{form.host || 'serveur'}:{form.port}</code>…</span>
+                        </>
+                      ) : verifyState.status === 'ok' ? (
+                        <>
+                          <CheckCircle2 size={15} />
+                          <span>{verifyState.message || 'Connexion vérifiée — prêt à activer.'}</span>
+                        </>
+                      ) : verifyState.status === 'error' ? (
+                        <>
+                          <XCircle size={15} />
+                          <span><strong>Inactif — accès refusé :</strong> {verifyState.message}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Activity size={15} />
+                          <span><strong>Statut initial : Inactif.</strong> Saisissez vos vrais accès puis cliquez sur « Démarrer &amp; Activer » (test SMTP en temps réel).</span>
+                        </>
+                      )}
+                    </div>
+
                     <div className="settings-form-grid smtp-fields-spaced">
                       <div className="form-field smtp-field-full">
                         <label htmlFor="smtp-from-email">Adresse e-mail d’envoi *</label>
@@ -1537,18 +1753,65 @@ export function SettingsWorkspace() {
                           value={form.fromEmail}
                           onChange={(e) => {
                             const val = e.target.value;
+                            setVerifyState({ status: 'idle' });
                             setForm((curr) => ({
                               ...curr,
                               fromEmail: val,
-                              username: isSimpleProvider(curr.providerPreset) || !curr.username ? val : curr.username,
+                              username: (activePreset?.mirrorFromEmail || isSimpleProvider(curr.providerPreset))
+                                ? val.trim().toLowerCase()
+                                : curr.username,
                             }));
                           }}
-                          placeholder="exemple@gmail.com"
+                          placeholder="contact@votre-domaine.fr"
                         />
                       </div>
+
+                      {/* Show Host directly for custom/self-hosted relays */}
+                      {!activePreset?.host && (
+                        <div className="form-field smtp-field-full">
+                          <label htmlFor="smtp-host-main">Serveur SMTP (hôte) *</label>
+                          <input
+                            id="smtp-host-main"
+                            required
+                            value={form.host}
+                            onChange={(e) => {
+                              setVerifyState({ status: 'idle' });
+                              setForm({ ...form, host: e.target.value });
+                            }}
+                            placeholder="Ex. mail.votre-domaine.fr"
+                          />
+                        </div>
+                      )}
+
+                      {/* Show Username directly for every relay where login != sender email */}
+                      {!activePreset?.mirrorFromEmail && (
+                        <div className="form-field smtp-field-full">
+                          <label htmlFor="smtp-username-main">
+                            {activePreset?.usernameLabel || 'Identifiant SMTP (login) *'}
+                          </label>
+                          <input
+                            id="smtp-username-main"
+                            required
+                            value={form.username}
+                            onChange={(e) => {
+                              setVerifyState({ status: 'idle' });
+                              setForm({ ...form, username: e.target.value });
+                            }}
+                            placeholder={activePreset?.usernamePlaceholder || activePreset?.defaultUsername || 'Identifiant SMTP'}
+                          />
+                          {activePreset?.lockUsername && activePreset.defaultUsername && (
+                            <small className="smtp-field-hint">
+                              Prérempli avec l’identifiant obligatoire <code>{activePreset.defaultUsername}</code>.
+                            </small>
+                          )}
+                        </div>
+                      )}
+
                       <div className="form-field smtp-field-full">
                         <label htmlFor="smtp-password">
-                          {editingId ? 'Nouveau mot de passe (vide = inchangé)' : 'Mot de passe d’application / clé SMTP *'}
+                          {editingId
+                            ? 'Nouveau mot de passe / clé SMTP (vide = conserver l’existant)'
+                            : (activePreset?.passwordLabel || 'Mot de passe d’application / clé SMTP *')}
                         </label>
                         <div className="pw-input-wrap">
                           <input
@@ -1557,21 +1820,53 @@ export function SettingsWorkspace() {
                             required={!editingId}
                             autoComplete="new-password"
                             value={form.password}
-                            onChange={(e) => setForm({ ...form, password: e.target.value })}
-                            placeholder={editingId ? '•••••••••••• (inchangé)' : 'xxxx xxxx xxxx xxxx'}
+                            onChange={(e) => {
+                              setVerifyState({ status: 'idle' });
+                              setForm({ ...form, password: e.target.value });
+                            }}
+                            placeholder={editingId ? '•••••••••••• (inchangé)' : (activePreset?.passwordPlaceholder || 'xxxx xxxx xxxx xxxx')}
                           />
                           <button type="button" className="pw-eye-btn" onClick={() => setShowSmtpPw((v) => !v)} aria-label="Afficher ou masquer">
                             {showSmtpPw ? <EyeOff size={16} /> : <Eye size={16} />}
                           </button>
                         </div>
+                        {form.providerPreset === 'postmark' && form.username && !form.password && (
+                          <button
+                            type="button"
+                            className="smtp-inline-helper-btn"
+                            onClick={() => {
+                              setVerifyState({ status: 'idle' });
+                              setForm((curr) => ({ ...curr, password: curr.username }));
+                            }}
+                          >
+                            Copier le Server Token comme mot de passe
+                          </button>
+                        )}
                       </div>
+
                       <div className="form-field">
                         <label htmlFor="smtp-from-name">Nom affiché chez le client *</label>
                         <input id="smtp-from-name" required maxLength={120} value={form.fromName} onChange={(e) => setForm({ ...form, fromName: e.target.value })} placeholder="Assurialis" />
                       </div>
                       <div className="form-field">
                         <label htmlFor="smtp-label">Nom interne du compte *</label>
-                        <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail 2 · Amazon SES" />
+                        <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Amazon SES 50k/j" />
+                      </div>
+
+                      <div className="form-field smtp-field-full smtp-realtime-test-row">
+                        <div className="smtp-endpoint-chip">
+                          <Server size={13} />
+                          <span>{form.host || 'hôte non défini'}:{form.port} ({Number(form.port) === 465 ? 'SSL/TLS' : 'STARTTLS'})</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="button-secondary smtp-verify-inline-btn"
+                          onClick={() => void verifyLiveInModal()}
+                          disabled={verifyState.status === 'checking' || saving}
+                        >
+                          {verifyState.status === 'checking' ? <LoaderCircle size={14} className="campaign-spin" /> : <Activity size={14} />}
+                          Tester la connexion (temps réel)
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1579,27 +1874,57 @@ export function SettingsWorkspace() {
                   {/* Collapsible Advanced Section */}
                   <div className="smtp-advanced-wrap">
                     <button type="button" className="smtp-advanced-toggle" onClick={() => setShowAdvanced((v) => !v)}>
-                      <span>Options avancées (serveur SMTP, port, limite quotidienne)</span>
+                      <span>Options avancées (serveur SMTP, port, login, limite quotidienne)</span>
                       {showAdvanced ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                     </button>
                     {showAdvanced && (
                       <div className="settings-form-grid smtp-advanced-grid">
-                        <div className="form-field">
-                          <label htmlFor="smtp-host">Serveur SMTP (hôte)</label>
-                          <input id="smtp-host" required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="smtp.gmail.com" />
-                        </div>
+                        {activePreset?.host && (
+                          <div className="form-field">
+                            <label htmlFor="smtp-host">Serveur SMTP (hôte)</label>
+                            <input
+                              id="smtp-host"
+                              required
+                              value={form.host}
+                              onChange={(e) => {
+                                setVerifyState({ status: 'idle' });
+                                setForm({ ...form, host: e.target.value });
+                              }}
+                              placeholder="smtp.gmail.com"
+                            />
+                          </div>
+                        )}
                         <div className="form-field">
                           <label htmlFor="smtp-port">Port SMTP</label>
-                          <select id="smtp-port" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}>
-                            <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH)</option>
-                            <option value={587}>587 (STARTTLS — Outlook, Mailjet, SES, SendGrid)</option>
-                            <option value={2525}>2525 (Alternative STARTTLS)</option>
+                          <select
+                            id="smtp-port"
+                            value={form.port}
+                            onChange={(e) => {
+                              setVerifyState({ status: 'idle' });
+                              setForm({ ...form, port: Number(e.target.value) });
+                            }}
+                          >
+                            <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH, Resend)</option>
+                            <option value={587}>587 (STARTTLS — SES, SendGrid, Mailjet, Mailgun)</option>
+                            <option value={2525}>2525 (Alternative STARTTLS — Elastic, Mailgun)</option>
+                            <option value={25}>25 (Relais VPS direct)</option>
                           </select>
                         </div>
-                        <div className="form-field">
-                          <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
-                          <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder={activePreset?.defaultUsername || 'exemple@domaine.com'} />
-                        </div>
+                        {activePreset?.mirrorFromEmail && (
+                          <div className="form-field">
+                            <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
+                            <input
+                              id="smtp-username"
+                              required
+                              value={form.username}
+                              onChange={(e) => {
+                                setVerifyState({ status: 'idle' });
+                                setForm({ ...form, username: e.target.value });
+                              }}
+                              placeholder="exemple@domaine.com"
+                            />
+                          </div>
+                        )}
                         <div className="form-field">
                           <label htmlFor="smtp-reply-to">E-mail de réponse (optionnel)</label>
                           <input id="smtp-reply-to" type="email" value={form.replyTo} onChange={(e) => setForm({ ...form, replyTo: e.target.value })} placeholder="Même adresse si vide" />
@@ -1612,12 +1937,12 @@ export function SettingsWorkspace() {
                     )}
                   </div>
 
-                  {/* Clean Toggles */}
+                  {/* Clean Default Toggle + Verification Rule */}
                   <div className="smtp-toggles-row">
-                    <label className="smtp-toggle-pill">
-                      <input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} />
-                      <span>Compte actif (inclus dans la rotation automatique)</span>
-                    </label>
+                    <div className="smtp-rule-pill">
+                      <ShieldCheck size={14} />
+                      <span>Démarre en <strong>Inactif</strong> · passe en <strong>Actif</strong> uniquement si l’accès SMTP répond.</span>
+                    </div>
                     <label className="smtp-toggle-pill">
                       <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
                       <span>Définir comme compte par défaut</span>
@@ -1629,10 +1954,23 @@ export function SettingsWorkspace() {
               <div className="smtp-modal-footer">
                 <span className="smtp-footer-secure"><ShieldCheck size={14} /> Mot de passe chiffré AES-256-GCM en base PostgreSQL</span>
                 <div className="smtp-footer-btns">
-                  <button type="button" className="button-secondary" onClick={() => setModalOpen(false)}>Annuler</button>
+                  <button type="button" className="button-secondary" onClick={() => setModalOpen(false)} disabled={saving}>Annuler</button>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={saving}
+                    onClick={(e) => {
+                      const formEl = e.currentTarget.form;
+                      if (formEl && !formEl.reportValidity()) return;
+                      void saveAccount({ preventDefault() {} } as FormEvent<HTMLFormElement>, 'draft');
+                    }}
+                  >
+                    {saving && savingMode === 'draft' ? <LoaderCircle size={15} className="campaign-spin" /> : <Lock size={14} />}
+                    Enregistrer (Inactif)
+                  </button>
                   <button type="submit" className="button-primary" disabled={saving}>
-                    {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
-                    {editingId ? 'Enregistrer les modifications' : 'Connecter cette adresse'}
+                    {saving && savingMode === 'activate' ? <LoaderCircle size={15} className="campaign-spin" /> : <Play size={14} />}
+                    {editingId ? 'Vérifier & Démarrer' : 'Démarrer & Activer'}
                   </button>
                 </div>
               </div>

@@ -4,10 +4,12 @@ import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { encryptSecret } from '@/lib/security';
 import {
+  formatSmtpError,
   getEnvSmtpStatus,
   SMTP_PRESETS,
   smtpAccountCreateSchema,
   toSafeSmtpAccount,
+  verifySmtpCredentials,
 } from '@/lib/email/smtp-accounts';
 
 export const runtime = 'nodejs';
@@ -48,6 +50,34 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: first }, { status: 422 });
   }
   const data = parsed.data;
+  const shouldVerify = Boolean(data.verifyAndActivate || data.isEnabled);
+  let verified = false;
+  let latencyMs: number | null = null;
+  let verifiedAt: Date | null = null;
+
+  if (shouldVerify) {
+    try {
+      const check = await verifySmtpCredentials({
+        host: data.host,
+        port: data.port,
+        username: data.username,
+        password: data.password,
+        timeoutMs: 10_000,
+      });
+      verified = true;
+      latencyMs = check.latencyMs;
+      verifiedAt = new Date();
+    } catch (error) {
+      return NextResponse.json(
+        {
+          error: formatSmtpError(error),
+          verified: false,
+        },
+        { status: 502 },
+      );
+    }
+  }
+
   try {
     const encryptedPassword = encryptSecret(data.password);
     const created = await prisma.$transaction(async (tx) => {
@@ -67,20 +97,22 @@ export async function POST(request: NextRequest) {
           replyTo: data.replyTo || null,
           dailyLimit: data.dailyLimit,
           isDefault: data.isDefault,
-          isEnabled: data.isEnabled,
+          isEnabled: verified,
+          lastTestedAt: verifiedAt,
+          lastTestError: null,
         },
       });
     });
     await prisma.activityLog.create({
       data: {
         actor: user.email,
-        action: 'smtp-account.created',
+        action: verified ? 'smtp-account.created_active' : 'smtp-account.created_inactive',
         entity: 'SmtpAccount',
         entityId: created.id,
-        metadata: { fromEmail: created.fromEmail, host: created.host, port: created.port },
+        metadata: { fromEmail: created.fromEmail, host: created.host, port: created.port, verified },
       },
     });
-    return NextResponse.json({ account: toSafeSmtpAccount(created) }, { status: 201 });
+    return NextResponse.json({ account: toSafeSmtpAccount(created), verified, latencyMs }, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return NextResponse.json({ error: 'Un compte SMTP existe déjà pour cette adresse expéditeur.' }, { status: 409 });

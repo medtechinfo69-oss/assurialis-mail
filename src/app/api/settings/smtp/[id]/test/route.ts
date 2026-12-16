@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret } from '@/lib/security';
-import { formatSmtpError, sendTestSmtpEmail, toSafeSmtpAccount } from '@/lib/email/smtp-accounts';
+import { formatSmtpError, isSmtpAuthOrConnectError, sendTestSmtpEmail, toSafeSmtpAccount } from '@/lib/email/smtp-accounts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,19 +44,24 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     });
     const updated = await prisma.smtpAccount.update({
       where: { id },
-      data: { lastTestedAt: now, lastTestError: null },
+      data: { isEnabled: true, lastTestedAt: now, lastTestError: null },
     });
     return NextResponse.json({
       ok: true,
       to,
-      message: `E-mail de test envoyé à ${to}.`,
+      message: `E-mail de test envoyé à ${to}. Compte vérifié et actif.`,
       account: toSafeSmtpAccount(updated),
     });
   } catch (error) {
     const message = formatSmtpError(error);
+    const disable = isSmtpAuthOrConnectError(error);
     const updated = await prisma.smtpAccount.update({
       where: { id },
-      data: { lastTestedAt: now, lastTestError: message.slice(0, 390) },
+      data: {
+        lastTestedAt: now,
+        lastTestError: message.slice(0, 390),
+        ...(disable ? { isEnabled: false } : {}),
+      },
     });
     return NextResponse.json({ error: message, account: toSafeSmtpAccount(updated) }, { status: 502 });
   }

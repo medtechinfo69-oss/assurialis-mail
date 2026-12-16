@@ -30,8 +30,11 @@ import {
   isConsumerMailbox,
   isEmailAllowedByEnv,
   isSafeSmtpHost,
+  isSmtpAuthOrConnectError,
   sanitizeHeaderValue,
+  SMTP_PRESETS,
   smtpAccountCreateSchema,
+  smtpVerifySchema,
   toSafeSmtpAccount,
 } from '@/lib/email/smtp-accounts';
 import { decryptSecret, encryptSecret } from '@/lib/security';
@@ -404,6 +407,31 @@ describe('multi-sender SMTP accounts', () => {
     });
     expect(removedBrevo.success).toBe(false);
 
-    expect(formatSmtpError(new Error('535-5.7.8 Username and Password not accepted'))).toContain('Authentification refusée');
+    // Default state for new accounts must be INACTIF (isEnabled: false).
+    expect(ok.success && ok.data.isEnabled).toBe(false);
+    expect(sesHighVol.success && sesHighVol.data.isEnabled).toBe(false);
+
+    // Every non-custom preset must have a valid safe host, supported port, and literal usernames where required.
+    for (const p of SMTP_PRESETS) {
+      expect([25, 465, 587, 2525]).toContain(p.port);
+      if (p.host) expect(isSafeSmtpHost(p.host)).toBe(true);
+    }
+    expect(SMTP_PRESETS.find((p) => p.key === 'sendgrid')?.defaultUsername).toBe('apikey');
+    expect(SMTP_PRESETS.find((p) => p.key === 'resend')?.defaultUsername).toBe('resend');
+    expect(SMTP_PRESETS.find((p) => p.key === 'mailtrap')?.defaultUsername).toBe('api');
+    expect(SMTP_PRESETS.find((p) => p.key === 'zeptomail')?.defaultUsername).toBe('emailapikey');
+
+    // Verify schema rejects SSRF targets and accepts valid SMTP probes.
+    expect(smtpVerifySchema.safeParse({ host: '127.0.0.1', port: 587, username: 'u', password: 'secret' }).success).toBe(false);
+    expect(smtpVerifySchema.safeParse({ host: 'smtp.sendgrid.net', port: 587, username: 'apikey', password: 'SG.samplekey' }).success).toBe(true);
+
+    // Translate emailjs numeric SMTPErrorStates and authorization.failed cleanly.
+    expect(formatSmtpError(Object.assign(new Error('authorization.failed'), { code: 3 }))).toContain('Authentification SMTP refusée');
+    expect(isSmtpAuthOrConnectError(Object.assign(new Error('authorization.failed'), { code: 3 }))).toBe(true);
+    expect(formatSmtpError(Object.assign(new Error('timeout'), { code: 4 }))).toContain('Délai dépassé');
+    expect(formatSmtpError(Object.assign(new Error('connect'), { code: 1 }))).toContain('Connexion au serveur SMTP impossible');
+    expect(formatSmtpError(Object.assign(new Error('no auth'), { code: 7 }))).toContain('Méthode d’authentification non supportée');
+    expect(formatSmtpError(new Error('550 sender address not verified'))).toContain('non vérifiée');
+    expect(formatSmtpError(new Error('535-5.7.8 Username and Password not accepted'))).toContain('Authentification SMTP refusée');
   });
 });
