@@ -209,8 +209,97 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
     helpUrl: 'https://myaccount.google.com/apppasswords',
     helpLabel: 'Mot de passe d’application Workspace',
   },
-  ovh: { short: 'OV', color: '#0B2A5B', bg: '#e8eef7' },
-  ses: { short: 'AS', color: '#b45309', bg: '#fef3c7' },
+  ovh: { short: 'OV', color: '#0B2A5B', bg: '#e8eef7', helpUrl: 'https://www.ovhcloud.com/fr/emails/', helpLabel: 'Console OVHcloud' },
+  ses: {
+    short: 'AS',
+    color: '#b45309',
+    bg: '#fef3c7',
+    helpUrl: 'https://console.aws.amazon.com/ses/',
+    helpLabel: 'Ouvrir Amazon SES (identifiants SMTP)',
+    steps: [
+      'Créez des identifiants SMTP dédiés dans SES → Paramètres SMTP (différents de vos clés IAM).',
+      'Demandez la sortie du mode Sandbox (200/j) pour débloquer 50 000+ e-mails/jour.',
+      'Optionnel : activez une IP dédiée standard ($24,95/mois) ou un plan avec IP gérées pour isoler votre réputation.',
+    ],
+  },
+  sendgrid: {
+    short: 'SG',
+    color: '#1a82e2',
+    bg: '#e6f2fc',
+    helpUrl: 'https://app.sendgrid.com/settings/api_keys',
+    helpLabel: 'Créer une clé API SendGrid',
+    steps: [
+      'Créez une clé API avec permission « Mail Send » sur SendGrid.',
+      'L’identifiant SMTP doit rester exactement « apikey » (prérempli automatiquement).',
+      'Collez votre clé API (SG.xxxx…) dans le champ mot de passe.',
+    ],
+  },
+  mailgun: {
+    short: 'MG',
+    color: '#c0262b',
+    bg: '#fceaea',
+    helpUrl: 'https://app.mailgun.com/mg/sending/',
+    helpLabel: 'Ouvrir Mailgun EU (SMTP)',
+    steps: [
+      'Créez un domaine d’envoi dans la région EU (smtp.eu.mailgun.org — conforme RGPD).',
+      'Copiez l’identifiant SMTP (ex. postmaster@…) et le mot de passe SMTP généré.',
+    ],
+  },
+  elastic: {
+    short: 'EL',
+    color: '#0e7490',
+    bg: '#e0f5fa',
+    helpUrl: 'https://app.elasticemail.com/settings/new/smtp',
+    helpLabel: 'Clés SMTP Elastic Email',
+    steps: [
+      'Créez des identifiants SMTP dans Elastic Email → Paramètres → SMTP.',
+      'Gratuit jusqu’à 100/j ; Starter $19/m pour 50k/m avec ports 2525, 587 ou 465.',
+    ],
+  },
+  smtp2go: {
+    short: 'S2',
+    color: '#0f766e',
+    bg: '#e2f5f3',
+    helpUrl: 'https://app.smtp2go.com/sending/users/',
+    helpLabel: 'Utilisateurs SMTP2GO',
+    steps: [
+      'Créez un utilisateur SMTP dans Sending → SMTP Users.',
+      'Le plan Pro ($75/m, 100k/m) inclut une IP dédiée avec accompagnement warm-up.',
+    ],
+  },
+  resend: {
+    short: 'RS',
+    color: '#111827',
+    bg: '#eef2f6',
+    helpUrl: 'https://resend.com/api-keys',
+    helpLabel: 'Créer une clé API Resend',
+    steps: [
+      'Créez une clé API sur Resend (gratuit : 100/j, 3 000/m ; Pro $20/m pour 50k).',
+      'L’identifiant SMTP est exactement « resend » (prérempli automatiquement).',
+    ],
+  },
+  mailchimp: {
+    short: 'MC',
+    color: '#854d0e',
+    bg: '#fef9c3',
+    helpUrl: 'https://mandrillapp.com/settings',
+    helpLabel: 'Clés SMTP Mailchimp Transactional',
+    steps: [
+      'Mailchimp Free est limité à 250 contacts et 500 e-mails/mois (pas adapté à 50k/j).',
+      'Pour SMTP, activez l’add-on payant Mandrill ($20 / 25k e-mails) puis créez une clé API SMTP.',
+    ],
+  },
+  postmark: {
+    short: 'PM',
+    color: '#1f2937',
+    bg: '#fef3c7',
+    helpUrl: 'https://account.postmarkapp.com/servers',
+    helpLabel: 'Serveurs SMTP Postmark',
+    steps: [
+      'Dans votre serveur Postmark → API Tokens, copiez le Server Token.',
+      'Utilisez ce même token comme identifiant ET comme mot de passe SMTP.',
+    ],
+  },
   custom: { short: '✦', color: '#334155', bg: '#eef2f6' },
 };
 
@@ -221,7 +310,7 @@ function defaultForm(preset?: SmtpPreset): AccountForm {
     providerPreset: key,
     host: preset?.host ?? 'smtp.gmail.com',
     port: preset?.port ?? 465,
-    username: '',
+    username: preset?.defaultUsername ?? '',
     password: '',
     fromEmail: '',
     fromName: 'Assurialis',
@@ -255,6 +344,7 @@ export function SettingsWorkspace() {
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+  const [providerFilter, setProviderFilter] = useState<'all' | 'volume' | 'free'>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>(defaultForm());
   const [showSmtpPw, setShowSmtpPw] = useState(false);
@@ -426,6 +516,11 @@ export function SettingsWorkspace() {
       host: preset?.host ?? curr.host,
       port: preset?.port ?? curr.port,
       dailyLimit: preset?.dailyLimit ?? curr.dailyLimit,
+      username: preset?.defaultUsername
+        ? preset.defaultUsername
+        : isSimpleProvider(presetKey)
+          ? (curr.fromEmail || '')
+          : (curr.username === 'apikey' || curr.username === 'resend' ? '' : curr.username),
       label: editingId ? curr.label : (presetKey === 'gmail' ? 'Gmail secondaire' : preset?.label.split('(')[0]?.trim() || curr.label),
     }));
     if (!isSimpleProvider(presetKey)) setShowAdvanced(true);
@@ -772,13 +867,23 @@ export function SettingsWorkspace() {
             <h3>Ajoutez vos boîtes d’envoi pour multiplier votre volume</h3>
             <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez 2 ou 3 boîtes Gmail, Outlook, Yahoo ou Brevo : la rotation automatique répartira vos campagnes.</p>
             <div className="settings-provider-grid-sm">
-              {(['gmail', 'outlook', 'yahoo', 'brevo'] as SmtpPresetKey[]).map((key) => (
-                <button key={key} type="button" className="provider-quick-btn" onClick={() => openCreate(key)}>
-                  <span style={{ background: PROVIDER_META[key].bg, color: PROVIDER_META[key].color }}>{PROVIDER_META[key].short}</span>
-                  <strong>{key === 'gmail' ? 'Gmail' : key === 'outlook' ? 'Outlook' : key === 'yahoo' ? 'Yahoo' : 'Brevo'}</strong>
-                  <small>+ Ajouter</small>
-                </button>
-              ))}
+              {(['gmail', 'brevo', 'ses', 'sendgrid', 'mailgun', 'smtp2go'] as SmtpPresetKey[]).map((key) => {
+                const labelMap: Partial<Record<SmtpPresetKey, string>> = {
+                  gmail: 'Gmail',
+                  brevo: 'Brevo',
+                  ses: 'Amazon SES',
+                  sendgrid: 'SendGrid',
+                  mailgun: 'Mailgun EU',
+                  smtp2go: 'SMTP2GO',
+                };
+                return (
+                  <button key={key} type="button" className="provider-quick-btn" onClick={() => openCreate(key)}>
+                    <span style={{ background: PROVIDER_META[key].bg, color: PROVIDER_META[key].color }}>{PROVIDER_META[key].short}</span>
+                    <strong>{labelMap[key] ?? key}</strong>
+                    <small>+ Ajouter</small>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -1222,34 +1327,52 @@ export function SettingsWorkspace() {
                   <div className="smtp-section-card">
                     <div className="smtp-step-label">
                       <span className="smtp-step-num">1</span>
-                      <span>Choisissez votre fournisseur</span>
+                      <span>Choisissez votre fournisseur ({data?.presets?.length ?? 0} disponibles)</span>
                     </div>
-                    <div className="provider-cards-grid">
-                      {(data?.presets ?? []).map((preset) => {
-                        const meta = PROVIDER_META[preset.key] ?? PROVIDER_META.custom;
-                        const active = form.providerPreset === preset.key;
-                        return (
-                          <button
-                            key={preset.key}
-                            type="button"
-                            className={`provider-card ${active ? 'is-selected' : ''}`}
-                            onClick={() => applyPreset(preset.key)}
-                          >
-                            <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
-                              {meta.short}
-                            </span>
-                            <span className="provider-card-text">
-                              <strong>{preset.label.split('(')[0]?.trim()}</strong>
-                              <small>{preset.dailyLimit.toLocaleString('fr-FR')} e-mails/j</small>
-                            </span>
-                            {active && (
-                              <span className="provider-card-check" aria-hidden="true">
-                                <Check size={12} />
+                    <div className="smtp-filter-tabs" role="tablist" aria-label="Filtrer les fournisseurs">
+                      <button type="button" role="tab" aria-selected={providerFilter === 'all'} className={`smtp-filter-tab ${providerFilter === 'all' ? 'is-active' : ''}`} onClick={() => setProviderFilter('all')}>
+                        Tous ({data?.presets?.length ?? 0})
+                      </button>
+                      <button type="button" role="tab" aria-selected={providerFilter === 'volume'} className={`smtp-filter-tab ${providerFilter === 'volume' ? 'is-active' : ''}`} onClick={() => setProviderFilter('volume')}>
+                        Haut volume 50k+/j ({(data?.presets ?? []).filter((p) => p.category === 'volume').length})
+                      </button>
+                      <button type="button" role="tab" aria-selected={providerFilter === 'free'} className={`smtp-filter-tab ${providerFilter === 'free' ? 'is-active' : ''}`} onClick={() => setProviderFilter('free')}>
+                        Gratuits / Boîtes ({(data?.presets ?? []).filter((p) => p.category === 'free').length})
+                      </button>
+                    </div>
+                    <div className="provider-cards-grid provider-cards-scroll">
+                      {(data?.presets ?? [])
+                        .filter((p) => providerFilter === 'all' || p.category === providerFilter || p.key === 'custom' || p.key === form.providerPreset)
+                        .map((preset) => {
+                          const meta = PROVIDER_META[preset.key] ?? PROVIDER_META.custom;
+                          const active = form.providerPreset === preset.key;
+                          return (
+                            <button
+                              key={preset.key}
+                              type="button"
+                              className={`provider-card ${active ? 'is-selected' : ''}`}
+                              onClick={() => applyPreset(preset.key)}
+                            >
+                              <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
+                                {meta.short}
                               </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                              <span className="provider-card-text">
+                                <strong>{preset.label.split('(')[0]?.trim()}</strong>
+                                <small>{preset.dailyLimit.toLocaleString('fr-FR')} e-mails/j</small>
+                                {preset.badge && (
+                                  <span className={`provider-card-badge ${preset.category === 'volume' ? 'is-volume' : ''}`}>
+                                    {preset.badge}
+                                  </span>
+                                )}
+                              </span>
+                              {active && (
+                                <span className="provider-card-check" aria-hidden="true">
+                                  <Check size={12} />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                     </div>
                   </div>
 
@@ -1354,7 +1477,7 @@ export function SettingsWorkspace() {
                         </div>
                         <div className="form-field">
                           <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
-                          <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="exemple@gmail.com" />
+                          <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder={activePreset?.defaultUsername || 'exemple@domaine.com'} />
                         </div>
                         <div className="form-field">
                           <label htmlFor="smtp-reply-to">E-mail de réponse (optionnel)</label>
@@ -1362,7 +1485,7 @@ export function SettingsWorkspace() {
                         </div>
                         <div className="form-field smtp-field-full">
                           <label htmlFor="smtp-limit">Limite quotidienne d’envoi</label>
-                          <input id="smtp-limit" type="number" min={1} max={100000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
+                          <input id="smtp-limit" type="number" min={1} max={500000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
                         </div>
                       </div>
                     )}

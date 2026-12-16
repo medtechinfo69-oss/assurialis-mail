@@ -1,7 +1,22 @@
 import { Message, SMTPClient } from 'emailjs';
 import { z } from 'zod';
 
-export type SmtpPresetKey = 'gmail' | 'outlook' | 'yahoo' | 'workspace' | 'brevo' | 'ovh' | 'ses' | 'custom';
+export type SmtpPresetKey =
+  | 'gmail'
+  | 'outlook'
+  | 'yahoo'
+  | 'workspace'
+  | 'brevo'
+  | 'ses'
+  | 'sendgrid'
+  | 'mailgun'
+  | 'elastic'
+  | 'smtp2go'
+  | 'resend'
+  | 'mailchimp'
+  | 'postmark'
+  | 'ovh'
+  | 'custom';
 
 export type SmtpPreset = {
   key: SmtpPresetKey;
@@ -11,9 +26,113 @@ export type SmtpPreset = {
   dailyLimit: number;
   note: string;
   isConsumer: boolean;
+  defaultUsername?: string;
+  badge?: string;
+  category?: 'free' | 'volume' | 'all';
 };
 
 export const SMTP_PRESETS: SmtpPreset[] = [
+  {
+    key: 'ses',
+    label: 'Amazon SES (50k+/j)',
+    host: 'email-smtp.eu-west-1.amazonaws.com',
+    port: 587,
+    dailyLimit: 50000,
+    note: 'Le moins cher pour 50 000+ e-mails/jour : $0,10–$0,16 / 1 000 e-mails (~$150/mois pour 1,5 M). IP dédiée dès $24,95/mois (sandbox initial 200/j à lever dans AWS).',
+    isConsumer: false,
+    badge: '50K+/J · TOP PRIX',
+    category: 'volume',
+  },
+  {
+    key: 'sendgrid',
+    label: 'SendGrid / Twilio (50k+/j)',
+    host: 'smtp.sendgrid.net',
+    port: 587,
+    dailyLimit: 50000,
+    defaultUsername: 'apikey',
+    note: 'Identifiant SMTP littéral : apikey. Essai 60 j (100/j). Essentials $19,95 (50k/m) / $34,95 (100k/m). Pro dès $89,95 (IP dédiée) jusqu’à 1,5 M/m ($799/m).',
+    isConsumer: false,
+    badge: '50K+/J',
+    category: 'volume',
+  },
+  {
+    key: 'mailgun',
+    label: 'Mailgun EU (50k+/j)',
+    host: 'smtp.eu.mailgun.org',
+    port: 587,
+    dailyLimit: 50000,
+    note: 'Hébergement UE (idéal RGPD). Gratuit : 100/j. Foundation $35/m (50k/m), Scale $90/m (100k/m + pool d’IP dédiées).',
+    isConsumer: false,
+    badge: '50K+/J · UE',
+    category: 'volume',
+  },
+  {
+    key: 'elastic',
+    label: 'Elastic Email (50k+/j)',
+    host: 'smtp.elasticemail.com',
+    port: 2525,
+    dailyLimit: 50000,
+    note: 'Gratuit : 100/j (3 000/m). API Starter $19/m pour 50k/m (jusqu’à 10 M/m sur paliers supérieurs). Ports 2525/587/465.',
+    isConsumer: false,
+    badge: '50K+/J · ÉCO',
+    category: 'volume',
+  },
+  {
+    key: 'smtp2go',
+    label: 'SMTP2GO (haut volume)',
+    host: 'mail.smtp2go.com',
+    port: 587,
+    dailyLimit: 50000,
+    note: 'Gratuit : 1 000/m (200/j). Starter $10/m (10k/m). Pro $75/m (100k/m avec IP dédiée incluse — la plus accessible).',
+    isConsumer: false,
+    badge: 'IP DÉDIÉE INCL.',
+    category: 'volume',
+  },
+  {
+    key: 'brevo',
+    label: 'Brevo SMTP (300/j gratuit)',
+    host: 'smtp-relay.brevo.com',
+    port: 587,
+    dailyLimit: 5000,
+    note: 'Gratuit : 300 e-mails/jour (~9 000/m) sur IP distincte de Gmail, sans carte bancaire. Plans payants pour plus de volume.',
+    isConsumer: false,
+    badge: '300/J GRATUIT',
+    category: 'free',
+  },
+  {
+    key: 'resend',
+    label: 'Resend SMTP',
+    host: 'smtp.resend.com',
+    port: 465,
+    dailyLimit: 10000,
+    defaultUsername: 'resend',
+    note: 'Identifiant SMTP littéral : resend (mot de passe = clé API). Gratuit : 100/j (3 000/m). Pro $20/m (50k), Scale $90/m (100k).',
+    isConsumer: false,
+    badge: '100/J GRATUIT',
+    category: 'free',
+  },
+  {
+    key: 'mailchimp',
+    label: 'Mailchimp / Mandrill',
+    host: 'smtp.mandrillapp.com',
+    port: 587,
+    dailyLimit: 25000,
+    note: 'Attention : Mailchimp Free = 250 contacts & 500 e-mails/mois max (250/j). Le relais SMTP Mandrill est payant ($20 / 25k e-mails + plan Standard/Premium ; 500 tests gratuits).',
+    isConsumer: false,
+    badge: 'PAYANT · $20/25K',
+    category: 'volume',
+  },
+  {
+    key: 'postmark',
+    label: 'Postmark SMTP',
+    host: 'smtp.postmarkapp.com',
+    port: 587,
+    dailyLimit: 15000,
+    note: 'Excellente délivrabilité transactionnelle. Basic $15/m (10k/m). IP dédiée dès $50/m sur gros volume (300k+/m).',
+    isConsumer: false,
+    badge: 'PRO',
+    category: 'volume',
+  },
   {
     key: 'gmail',
     label: 'Gmail (sans domaine)',
@@ -22,6 +141,8 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     dailyLimit: 400,
     note: 'Aucun domaine requis. Activez la validation en 2 étapes sur Google puis créez un Mot de passe d’application (16 caractères).',
     isConsumer: true,
+    badge: '400/J',
+    category: 'free',
   },
   {
     key: 'outlook',
@@ -31,6 +152,8 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     dailyLimit: 300,
     note: 'Aucun domaine requis. Compatible @outlook.com, @outlook.fr, @hotmail.com, @hotmail.fr, @live.fr.',
     isConsumer: true,
+    badge: '300/J',
+    category: 'free',
   },
   {
     key: 'yahoo',
@@ -40,15 +163,8 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     dailyLimit: 300,
     note: 'Aucun domaine requis. Générez un mot de passe d’application dans Sécurité du compte Yahoo.',
     isConsumer: true,
-  },
-  {
-    key: 'brevo',
-    label: 'Brevo SMTP (haut volume)',
-    host: 'smtp-relay.brevo.com',
-    port: 587,
-    dailyLimit: 5000,
-    note: 'Idéal pour envoyer beaucoup plus d’e-mails sans bloquer vos boîtes Gmail (offre gratuite disponible).',
-    isConsumer: false,
+    badge: '300/J',
+    category: 'free',
   },
   {
     key: 'workspace',
@@ -58,6 +174,8 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     dailyLimit: 1500,
     note: 'Compte Google pro avec mot de passe d’application (16 caractères).',
     isConsumer: false,
+    badge: '1 500/J',
+    category: 'free',
   },
   {
     key: 'ovh',
@@ -67,24 +185,19 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     dailyLimit: 500,
     note: 'Boîte e-mail hébergée OVH.',
     isConsumer: false,
-  },
-  {
-    key: 'ses',
-    label: 'Amazon SES SMTP',
-    host: 'email-smtp.eu-west-1.amazonaws.com',
-    port: 587,
-    dailyLimit: 10000,
-    note: 'Haute délivrabilité et coûts très bas après sortie du sandbox AWS.',
-    isConsumer: false,
+    badge: '500/J',
+    category: 'free',
   },
   {
     key: 'custom',
     label: 'Autre serveur SMTP',
     host: '',
     port: 587,
-    dailyLimit: 500,
-    note: 'Mailgun, Resend SMTP, Postmark, Zoho ou tout serveur SMTP personnel.',
+    dailyLimit: 50000,
+    note: 'Tout relais SMTP personnel ou d’entreprise (Zoho ZeptoMail, SparkPost, Scaleway TEM, serveur dédié Postfix).',
     isConsumer: false,
+    badge: 'LIBRE',
+    category: 'all',
   },
 ];
 
@@ -128,9 +241,27 @@ export function isEmailAllowedByEnv(email: string): boolean {
   return parseAllowedFromEmails().includes(normalized);
 }
 
+const SMTP_PRESET_ENUM = z.enum([
+  'gmail',
+  'outlook',
+  'yahoo',
+  'workspace',
+  'brevo',
+  'ses',
+  'sendgrid',
+  'mailgun',
+  'elastic',
+  'smtp2go',
+  'resend',
+  'mailchimp',
+  'postmark',
+  'ovh',
+  'custom',
+]);
+
 export const smtpAccountCreateSchema = z.object({
   label: z.string().trim().min(2, 'Nom requis (min. 2 caractères).').max(100),
-  providerPreset: z.enum(['gmail', 'outlook', 'yahoo', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).default('custom'),
+  providerPreset: SMTP_PRESET_ENUM.default('custom'),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.'),
   port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.'),
   username: z.string().trim().min(1, 'Identifiant SMTP requis.').max(320),
@@ -138,14 +269,14 @@ export const smtpAccountCreateSchema = z.object({
   fromEmail: z.string().trim().toLowerCase().email('Adresse expéditeur invalide.').max(320),
   fromName: z.string().trim().min(1, 'Nom d’affichage requis.').max(120),
   replyTo: z.string().trim().toLowerCase().email('Adresse de réponse invalide.').max(320).optional().or(z.literal('')),
-  dailyLimit: z.coerce.number().int().min(1).max(100_000).default(400),
+  dailyLimit: z.coerce.number().int().min(1).max(500_000).default(400),
   isDefault: z.boolean().optional().default(false),
   isEnabled: z.boolean().optional().default(true),
 });
 
 export const smtpAccountUpdateSchema = z.object({
   label: z.string().trim().min(2).max(100).optional(),
-  providerPreset: z.enum(['gmail', 'outlook', 'yahoo', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).optional(),
+  providerPreset: SMTP_PRESET_ENUM.optional(),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.').optional(),
   port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.').optional(),
   username: z.string().trim().min(1).max(320).optional(),
@@ -153,7 +284,7 @@ export const smtpAccountUpdateSchema = z.object({
   fromEmail: z.string().trim().toLowerCase().email().max(320).optional(),
   fromName: z.string().trim().min(1).max(120).optional(),
   replyTo: z.string().trim().toLowerCase().email().max(320).optional().or(z.literal('')),
-  dailyLimit: z.coerce.number().int().min(1).max(100_000).optional(),
+  dailyLimit: z.coerce.number().int().min(1).max(500_000).optional(),
   isDefault: z.boolean().optional(),
   isEnabled: z.boolean().optional(),
 });

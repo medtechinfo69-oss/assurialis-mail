@@ -4539,4 +4539,60 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
   }
 }
 
+/* Provider Filter Tabs & High-Volume Badges */
+.smtp-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.smtp-filter-tab {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #d5e1ee;
+  background: #f6f9fc;
+  color: #3a526e;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+
+.smtp-filter-tab:hover {
+  background: #ebf3fa;
+  border-color: #9ec0dc;
+}
+
+.smtp-filter-tab.is-active {
+  background: #0B2A5B;
+  border-color: #0B2A5B;
+  color: #ffffff;
+}
+
+.smtp-modal-pro .provider-cards-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.provider-card-badge {
+  display: inline-block;
+  margin-top: 3px;
+  width: fit-content;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #e6f5f7;
+  color: #0a7984;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.provider-card-badge.is-volume {
+  background: #0B2A5B;
+  color: #9be8ee;
+}
+
+
 
