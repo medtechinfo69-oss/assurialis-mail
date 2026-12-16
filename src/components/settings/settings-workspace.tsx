@@ -403,6 +403,7 @@ export function SettingsWorkspace() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [providerFilter, setProviderFilter] = useState<'all' | 'volume' | 'free'>('all');
+  const [providerQuery, setProviderQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>(defaultForm());
   const [showSmtpPw, setShowSmtpPw] = useState(false);
@@ -538,10 +539,20 @@ export function SettingsWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, saving]);
+
   function openCreate(presetKey: SmtpPresetKey = 'gmail') {
     const preset = data?.presets.find((p) => p.key === presetKey);
     setEditingId(null);
     setForm(defaultForm(preset));
+    setProviderQuery('');
     setVerifyState({ status: 'idle' });
     setShowSmtpPw(false);
     setShowAdvanced(!preset?.host);
@@ -1622,38 +1633,84 @@ export function SettingsWorkspace() {
                   <span className="eyebrow text-teal">{editingId ? 'MODIFIER L’EXPÉDITEUR' : 'NOUVEL EXPÉDITEUR'}</span>
                   <h2>{editingId ? 'Modifier l’e-mail & mot de passe' : 'Connecter une adresse d’envoi'}</h2>
                   <p className="smtp-modal-subtitle">
-                    Configurez une boîte mail ou un relais SMTP chiffré en AES-256-GCM. Rotation automatique multi-expéditeurs incluse.
+                    Configurez une boîte mail ou un relais haut volume chiffré en AES-256-GCM. Démarre en <strong>Inactif</strong> jusqu’à vérification SMTP en temps réel.
                   </p>
                 </div>
               </div>
-              <button type="button" className="smtp-close-btn" onClick={() => setModalOpen(false)} aria-label="Fermer">
-                <X size={18} />
-              </button>
+              <div className="smtp-header-right">
+                <span className={`smtp-header-status is-${verifyState.status}`}>
+                  <i />
+                  {verifyState.status === 'checking'
+                    ? 'Vérification…'
+                    : verifyState.status === 'ok'
+                      ? 'Vérifié · Prêt'
+                      : verifyState.status === 'error'
+                        ? 'Inactif · Erreur'
+                        : 'Inactif'}
+                </span>
+                <button type="button" className="smtp-close-btn" onClick={() => setModalOpen(false)} aria-label="Fermer">
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="smtp-progress-rail" aria-hidden="true">
+              <span className="smtp-rail-step is-done">
+                <b>1</b> Choisir le fournisseur
+              </span>
+              <span className="smtp-rail-sep" />
+              <span className={`smtp-rail-step ${form.fromEmail && (editingId || form.password) ? 'is-done' : 'is-active'}`}>
+                <b>2</b> Renseigner les accès
+              </span>
+              <span className="smtp-rail-sep" />
+              <span className={`smtp-rail-step ${verifyState.status === 'ok' ? 'is-done' : ''}`}>
+                <b>3</b> Vérifier &amp; activer
+              </span>
             </div>
 
             <form onSubmit={(e) => void saveAccount(e, 'activate')} className="smtp-modal-form">
               <div className="smtp-studio-grid">
                 {/* Left Column: Provider Selector + Step-by-Step Guide */}
-                <div className="smtp-studio-col">
-                  <div className="smtp-section-card">
-                    <div className="smtp-step-label">
-                      <span className="smtp-step-num">1</span>
-                      <span>Choisissez votre fournisseur ({data?.presets?.length ?? 0} disponibles)</span>
+                <div className="smtp-studio-col smtp-col-providers">
+                  <div className="smtp-section-card smtp-providers-card">
+                    <div className="smtp-section-head-row">
+                      <div className="smtp-step-label">
+                        <span className="smtp-step-num">1</span>
+                        <span>Choisissez votre fournisseur</span>
+                      </div>
+                      <span className="smtp-count-chip">{data?.presets?.length ?? 0} disponibles</span>
                     </div>
-                    <div className="smtp-filter-tabs" role="tablist" aria-label="Filtrer les fournisseurs">
-                      <button type="button" role="tab" aria-selected={providerFilter === 'all'} className={`smtp-filter-tab ${providerFilter === 'all' ? 'is-active' : ''}`} onClick={() => setProviderFilter('all')}>
-                        Tous ({data?.presets?.length ?? 0})
-                      </button>
-                      <button type="button" role="tab" aria-selected={providerFilter === 'volume'} className={`smtp-filter-tab ${providerFilter === 'volume' ? 'is-active' : ''}`} onClick={() => setProviderFilter('volume')}>
-                        Haut volume 50k+/j ({(data?.presets ?? []).filter((p) => p.category === 'volume').length})
-                      </button>
-                      <button type="button" role="tab" aria-selected={providerFilter === 'free'} className={`smtp-filter-tab ${providerFilter === 'free' ? 'is-active' : ''}`} onClick={() => setProviderFilter('free')}>
-                        Gratuits / Boîtes ({(data?.presets ?? []).filter((p) => p.category === 'free').length})
-                      </button>
+
+                    <div className="smtp-filter-toolbar">
+                      <div className="smtp-filter-tabs" role="tablist" aria-label="Filtrer les fournisseurs">
+                        <button type="button" role="tab" aria-selected={providerFilter === 'all'} className={`smtp-filter-tab ${providerFilter === 'all' ? 'is-active' : ''}`} onClick={() => setProviderFilter('all')}>
+                          Tous ({data?.presets?.length ?? 0})
+                        </button>
+                        <button type="button" role="tab" aria-selected={providerFilter === 'volume'} className={`smtp-filter-tab ${providerFilter === 'volume' ? 'is-active' : ''}`} onClick={() => setProviderFilter('volume')}>
+                          Haut volume 50k+/j ({(data?.presets ?? []).filter((p) => p.category === 'volume').length})
+                        </button>
+                        <button type="button" role="tab" aria-selected={providerFilter === 'free'} className={`smtp-filter-tab ${providerFilter === 'free' ? 'is-active' : ''}`} onClick={() => setProviderFilter('free')}>
+                          Gratuits / Boîtes ({(data?.presets ?? []).filter((p) => p.category === 'free').length})
+                        </button>
+                      </div>
+                      <input
+                        type="search"
+                        className="smtp-provider-search"
+                        value={providerQuery}
+                        onChange={(e) => setProviderQuery(e.target.value)}
+                        placeholder="Rechercher (Amazon, Gmail, Mailjet, VPS…)"
+                        aria-label="Rechercher un fournisseur SMTP"
+                      />
                     </div>
+
                     <div className="provider-cards-grid provider-cards-scroll">
                       {(data?.presets ?? [])
-                        .filter((p) => providerFilter === 'all' || p.category === providerFilter || p.key === 'custom' || p.key === form.providerPreset)
+                        .filter((p) => {
+                          const matchesTab = providerFilter === 'all' || p.category === providerFilter || p.key === 'custom' || p.key === form.providerPreset;
+                          const q = providerQuery.trim().toLowerCase();
+                          const matchesQuery = !q || p.label.toLowerCase().includes(q) || p.host.toLowerCase().includes(q) || p.key.toLowerCase().includes(q) || (p.badge ?? '').toLowerCase().includes(q);
+                          return matchesTab && matchesQuery;
+                        })
                         .map((preset) => {
                           const meta = PROVIDER_META[preset.key] ?? PROVIDER_META.custom;
                           const active = form.providerPreset === preset.key;
@@ -1664,9 +1721,16 @@ export function SettingsWorkspace() {
                               className={`provider-card ${active ? 'is-selected' : ''}`}
                               onClick={() => applyPreset(preset.key)}
                             >
-                              <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
-                                {meta.short}
-                              </span>
+                              <div className="provider-card-top">
+                                <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
+                                  {meta.short}
+                                </span>
+                                {active && (
+                                  <span className="provider-card-check" aria-hidden="true">
+                                    <Check size={12} />
+                                  </span>
+                                )}
+                              </div>
                               <span className="provider-card-text">
                                 <strong>{preset.label.split('(')[0]?.trim()}</strong>
                                 <small>{preset.dailyLimit.toLocaleString('fr-FR')} e-mails/j</small>
@@ -1676,11 +1740,6 @@ export function SettingsWorkspace() {
                                   </span>
                                 )}
                               </span>
-                              {active && (
-                                <span className="provider-card-check" aria-hidden="true">
-                                  <Check size={12} />
-                                </span>
-                              )}
                             </button>
                           );
                         })}
@@ -1690,7 +1749,7 @@ export function SettingsWorkspace() {
                   {activePreset && (
                     <div className="smtp-guide-box">
                       <div className="smtp-guide-head">
-                        <KeyRound size={16} />
+                        <KeyRound size={17} />
                         <div>
                           <span className="smtp-guide-eyebrow">GUIDE RAPIDE · {activePreset.label.split('(')[0]?.trim().toUpperCase()}</span>
                           <strong>{activePreset.note}</strong>
@@ -1710,8 +1769,8 @@ export function SettingsWorkspace() {
                   )}
                 </div>
 
-                {/* Right Column: Account Credentials + Advanced + Toggles */}
-                <div className="smtp-studio-col">
+                {/* Right Column: Account Credentials + Advanced + Toggles (sticky on desktop) */}
+                <div className="smtp-studio-col smtp-col-credentials">
                   <div className="smtp-section-card">
                     <div className="smtp-step-label">
                       <span className="smtp-step-num">2</span>
