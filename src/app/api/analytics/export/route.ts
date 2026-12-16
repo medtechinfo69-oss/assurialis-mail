@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from '@e965/xlsx';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
-import { csvEscape } from '@/lib/contacts';
 import {
   buildContactEngagementRows,
   buildTopLinks,
@@ -15,16 +14,28 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
+function slugifyFilename(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50) || 'campagne';
+}
+
 export async function GET(request: NextRequest) {
   const user = await requireUser();
   if (!user) return unauthorized();
   const params = request.nextUrl.searchParams;
   const campaignId = params.get('campaignId')?.trim() || '';
-  const format = params.get('format') === 'csv' ? 'csv' : 'xlsx';
   const excludeMachineOpens = params.get('excludeMachineOpens') === 'true';
 
   const campaign = campaignId
-    ? await prisma.campaign.findUnique({ where: { id: campaignId }, select: { id: true, name: true } })
+    ? await prisma.campaign.findUnique({
+        where: { id: campaignId },
+        select: { id: true, name: true, subject: true, status: true, scheduledAt: true },
+      })
     : null;
   if (campaignId && !campaign) {
     return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
@@ -98,15 +109,21 @@ export async function GET(request: NextRequest) {
   const contactRows = buildContactEngagementRows(deliveries, events);
 
   const scopeLabel = campaign ? campaign.name : 'Toutes les campagnes';
-  const date = new Date().toISOString().slice(0, 10);
-  const safeSlug = campaign
-    ? campaign.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50)
-    : 'global';
+  const now = new Date();
+  const date = now.toISOString().slice(0, 10);
+  const safeSlug = campaign ? slugifyFilename(campaign.name) : 'toutes-les-campagnes';
 
   const summaryRows: unknown[][] = [
     ['Indicateur', 'Valeur'],
     ['Périmètre', scopeLabel],
-    ['Date d’export', new Date().toISOString()],
+    ...(campaign
+      ? [
+          ['Objet', campaign.subject || '—'],
+          ['Statut de la campagne', campaign.status],
+          ['Programmée le', campaign.scheduledAt ? campaign.scheduledAt.toLocaleString('fr-FR') : '—'],
+        ]
+      : []),
+    ['Date d’export', now.toLocaleString('fr-FR')],
     ['Ouvertures automatiques (MPP/proxys) exclues', excludeMachineOpens ? 'Oui' : 'Non'],
     ['Destinataires', kpis.totalRecipients],
     ['Envoyés (acceptés SMTP)', kpis.sent],
@@ -152,37 +169,35 @@ export async function GET(request: NextRequest) {
     ]),
   ];
 
-  if (format === 'csv') {
-    const csvLines = [
-      ...summaryRows,
-      [],
-      ['--- LIENS CLIQUÉS ---'],
-      ...linkRows,
-      [],
-      ['--- ENGAGEMENT PAR CONTACT ---'],
-      ...contactMatrix,
-    ];
-    const csv = csvLines.map((row) => row.map(csvEscape).join(',')).join('\r\n');
-    return new NextResponse(`\uFEFF${csv}`, {
-      headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="assurialis-analytics-${safeSlug}-${date}.csv"`,
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
   const workbook = XLSX.utils.book_new();
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-  wsSummary['!cols'] = [{ wch: 42 }, { wch: 28 }];
+  wsSummary['!cols'] = [{ wch: 44 }, { wch: 36 }];
   XLSX.utils.book_append_sheet(workbook, wsSummary, 'Synthèse');
 
   const wsLinks = XLSX.utils.aoa_to_sheet(linkRows);
-  wsLinks['!cols'] = [{ wch: 52 }, { wch: 24 }, { wch: 14 }, { wch: 14 }, { wch: 18 }];
+  wsLinks['!cols'] = [{ wch: 56 }, { wch: 24 }, { wch: 15 }, { wch: 15 }, { wch: 18 }];
+  if (linkRows.length > 1) {
+    wsLinks['!autofilter'] = { ref: `A1:E${linkRows.length}` };
+  }
   XLSX.utils.book_append_sheet(workbook, wsLinks, 'Liens cliqués');
 
   const wsContacts = XLSX.utils.aoa_to_sheet(contactMatrix);
-  wsContacts['!cols'] = [{ wch: 24 }, { wch: 30 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 22 }, { wch: 22 }];
+  wsContacts['!cols'] = [
+    { wch: 26 },
+    { wch: 32 },
+    { wch: 24 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 17 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 22 },
+  ];
+  if (contactMatrix.length > 1) {
+    wsContacts['!autofilter'] = { ref: `A1:K${contactMatrix.length}` };
+  }
   XLSX.utils.book_append_sheet(workbook, wsContacts, 'Contacts');
 
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;

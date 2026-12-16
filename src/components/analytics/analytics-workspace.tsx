@@ -31,7 +31,6 @@ import {
   ChevronRight,
   ChevronUp,
   Clock3,
-  Download,
   ExternalLink,
   Eye,
   FileSpreadsheet,
@@ -42,7 +41,6 @@ import {
   MailCheck,
   MapPin,
   MousePointerClick,
-  Printer,
   RefreshCw,
   Search,
   Send,
@@ -192,7 +190,6 @@ export function AnalyticsWorkspace() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expandedDelivery, setExpandedDelivery] = useState<string | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -254,14 +251,19 @@ export function AnalyticsWorkspace() {
     router.replace(url, { scroll: false });
   }
 
-  function handleExport(format: 'xlsx' | 'csv') {
+  function handleExportXlsx() {
     const qs = new URLSearchParams();
     if (campaignId) qs.set('campaignId', campaignId);
     if (excludeMachineOpens) qs.set('excludeMachineOpens', 'true');
-    qs.set('format', format);
-    window.location.href = `/api/analytics/export?${qs.toString()}`;
-    setExportOpen(false);
-    toast.success(`Export ${format.toUpperCase()} lancé.`);
+    const url = qs.toString() ? `/api/analytics/export?${qs.toString()}` : '/api/analytics/export';
+    window.location.href = url;
+    if (campaignId && data?.selectedCampaign) {
+      toast.success(`Export Excel (.xlsx) lancé pour « ${data.selectedCampaign.name} ».`);
+    } else if (campaignId) {
+      toast.success('Export Excel (.xlsx) de la campagne sélectionnée lancé.');
+    } else {
+      toast.success('Export Excel (.xlsx) consolidé lancé.');
+    }
   }
 
   const maxHeat = useMemo(() => {
@@ -308,27 +310,24 @@ export function AnalyticsWorkspace() {
           <button type="button" className="button-secondary" onClick={() => void loadAnalytics()} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'campaign-spin' : ''} /> Actualiser
           </button>
-          <button type="button" className="button-secondary" onClick={() => window.print()}>
-            <Printer size={15} /> PDF
+          <button
+            type="button"
+            className="analytics-excel-btn"
+            onClick={handleExportXlsx}
+            title={
+              campaignId && data?.selectedCampaign
+                ? `Exporter uniquement la campagne « ${data.selectedCampaign.name} » au format Excel (.xlsx)`
+                : 'Exporter toutes les analyses au format Excel (.xlsx)'
+            }
+            aria-label={
+              campaignId && data?.selectedCampaign
+                ? `Exporter la campagne ${data.selectedCampaign.name} en Excel (.xlsx)`
+                : 'Exporter les analyses en Excel (.xlsx)'
+            }
+          >
+            <FileSpreadsheet size={18} strokeWidth={2.2} />
+            <span>{campaignId ? 'Exporter la campagne (.xlsx)' : 'Exporter Excel (.xlsx)'}</span>
           </button>
-          <div className="export-menu-wrap">
-            <button type="button" className="button-primary" onClick={() => setExportOpen((v) => !v)}>
-              <Download size={15} /> Exporter <ChevronDown size={14} />
-            </button>
-            {exportOpen && (
-              <div className="dropdown-menu export-dropdown">
-                <div className="dropdown-title">Exporter le rapport</div>
-                <button type="button" onClick={() => handleExport('xlsx')}>
-                  <span className="export-format-icon export-xlsx">XLSX</span>
-                  <span><strong>Excel multi-onglets</strong><small>Synthèse, liens & contacts</small></span>
-                </button>
-                <button type="button" onClick={() => handleExport('csv')}>
-                  <span className="export-format-icon">CSV</span>
-                  <span><strong>CSV UTF-8</strong><small>Compatible Excel & BI</small></span>
-                </button>
-              </div>
-            )}
-          </div>
         </div>
       </div>
 
