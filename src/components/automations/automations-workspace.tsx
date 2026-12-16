@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Users,
@@ -229,6 +230,7 @@ export function AutomationsWorkspace() {
   // Form Editor Modal
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [formDraft, setFormDraft] = useState<FormDraft>(EMPTY_FORM);
+  const [formPreviewTab, setFormPreviewTab] = useState<'form' | 'success'>('form');
   const [embedFormId, setEmbedFormId] = useState<string | null>(null);
 
   // Submissions Drawer Modal
@@ -239,6 +241,22 @@ export function AutomationsWorkspace() {
   // Activity Log Filters
   const [logEntity, setLogEntity] = useState('ALL');
   const [logSearch, setLogSearch] = useState('');
+
+  useEffect(() => {
+    const anyModal = wfModalOpen || Boolean(previewWf) || Boolean(runModal) || formModalOpen || Boolean(subsForm);
+    if (!anyModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWfModalOpen(false);
+        setPreviewWf(null);
+        setRunModal(null);
+        setFormModalOpen(false);
+        setSubsForm(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [wfModalOpen, previewWf, runModal, formModalOpen, subsForm]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -488,6 +506,7 @@ export function AutomationsWorkspace() {
       ...EMPTY_FORM,
       slug: `devis-${Math.random().toString(36).slice(2, 6)}`,
     });
+    setFormPreviewTab('form');
     setFormModalOpen(true);
   }
 
@@ -503,6 +522,7 @@ export function AutomationsWorkspace() {
       listId: form.listId ?? '',
       enabled: form.enabled,
     });
+    setFormPreviewTab('form');
     setFormModalOpen(true);
   }
 
@@ -1432,136 +1452,251 @@ export function AutomationsWorkspace() {
         <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Éditeur de formulaire RGPD" onClick={() => setFormModalOpen(false)}>
           <div className="dialog-card auto-modal-pro" onClick={(e) => e.stopPropagation()}>
             <div className="auto-modal-head">
-              <div>
-                <span className="eyebrow text-teal">
-                  {formDraft.id ? 'MODIFIER LE FORMULAIRE' : 'NOUVEAU FORMULAIRE RGPD'}
+              <div className="auto-modal-head-left">
+                <span className="auto-modal-badge">
+                  <FileText size={22} />
                 </span>
-                <h2>{formDraft.title || 'Formulaire d’inscription'}</h2>
+                <div>
+                  <span className="eyebrow text-teal">
+                    {formDraft.id ? 'MODIFIER LE FORMULAIRE' : 'NOUVEAU FORMULAIRE RGPD'}
+                  </span>
+                  <h2>{formDraft.title || 'Formulaire d’inscription'}</h2>
+                  <p className="auto-modal-subtitle">
+                    Collectez des contacts avec consentement RGPD horodaté et déclenchez vos e-mails de bienvenue automatiquement.
+                  </p>
+                </div>
               </div>
               <button type="button" className="icon-btn-close" aria-label="Fermer" onClick={() => setFormModalOpen(false)}>
                 <X size={18} />
               </button>
             </div>
-            <form className="auto-modal-body" onSubmit={(e) => void saveForm(e)}>
-              <div className="auto-editor-cols">
-                <div className="auto-editor-fields">
-                  <div className="settings-form-grid">
-                    <div className="form-field">
-                      <label htmlFor="m-f-slug">Identifiant URL (slug) *</label>
-                      <input
-                        id="m-f-slug"
-                        required
-                        value={formDraft.slug}
-                        onChange={(e) =>
-                          setFormDraft((p) => ({
-                            ...p,
-                            slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'),
-                          }))
-                        }
-                        placeholder="devis-auto"
-                      />
-                    </div>
-                    <div className="form-field">
-                      <label htmlFor="m-f-list">Liste de destination</label>
-                      <select
-                        id="m-f-list"
-                        value={formDraft.listId}
-                        onChange={(e) => setFormDraft((p) => ({ ...p, listId: e.target.value }))}
-                      >
-                        <option value="">Aucune liste spécifique</option>
-                        {lists.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="m-f-title">Titre public *</label>
-                    <input
-                      id="m-f-title"
-                      required
-                      value={formDraft.title}
-                      onChange={(e) => setFormDraft((p) => ({ ...p, title: e.target.value }))}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="m-f-desc">Sous-titre</label>
-                    <input
-                      id="m-f-desc"
-                      value={formDraft.description}
-                      onChange={(e) => setFormDraft((p) => ({ ...p, description: e.target.value }))}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="m-f-btn">Texte du bouton *</label>
-                    <input
-                      id="m-f-btn"
-                      required
-                      value={formDraft.buttonLabel}
-                      onChange={(e) => setFormDraft((p) => ({ ...p, buttonLabel: e.target.value }))}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="m-f-consent">Texte de consentement RGPD *</label>
-                    <textarea
-                      id="m-f-consent"
-                      required
-                      rows={3}
-                      style={{ height: 'auto', padding: 11 }}
-                      value={formDraft.consentText}
-                      onChange={(e) => setFormDraft((p) => ({ ...p, consentText: e.target.value }))}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="m-f-success">Message affiché après inscription *</label>
-                    <input
-                      id="m-f-success"
-                      required
-                      value={formDraft.successMessage}
-                      onChange={(e) => setFormDraft((p) => ({ ...p, successMessage: e.target.value }))}
-                    />
-                  </div>
-                  <label className="auto-toggle-row">
-                    <input
-                      type="checkbox"
-                      checked={formDraft.enabled}
-                      onChange={(e) => setFormDraft((p) => ({ ...p, enabled: e.target.checked }))}
-                    />
-                    <span>Formulaire actif (visible sur /forms/{formDraft.slug || '...'})</span>
-                  </label>
-                </div>
 
-                {/* Live Form Preview */}
-                <div className="auto-preview-pane">
-                  <div className="auto-preview-head">
-                    <Eye size={14} /> Aperçu visiteur public
+            <form className="auto-modal-form-shell" onSubmit={(e) => void saveForm(e)}>
+              <div className="auto-modal-body">
+                <div className="auto-editor-cols">
+                  <div className="auto-editor-fields">
+                    <section className="auto-form-section">
+                      <div className="auto-form-section-head">
+                        <span>01 · Lien public &amp; destination</span>
+                        <small>Adresse unique</small>
+                      </div>
+                      <div className="auto-form-grid-2">
+                        <div className="form-field">
+                          <label htmlFor="m-f-slug">Identifiant URL (slug) *</label>
+                          <div className="auto-slug-wrap">
+                            <span className="auto-slug-prefix">/forms/</span>
+                            <input
+                              id="m-f-slug"
+                              required
+                              value={formDraft.slug}
+                              onChange={(e) =>
+                                setFormDraft((p) => ({
+                                  ...p,
+                                  slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'),
+                                }))
+                              }
+                              placeholder="devis-auto"
+                            />
+                          </div>
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="m-f-list">Liste de destination</label>
+                          <select
+                            id="m-f-list"
+                            value={formDraft.listId}
+                            onChange={(e) => setFormDraft((p) => ({ ...p, listId: e.target.value }))}
+                          >
+                            <option value="">Aucune liste spécifique</option>
+                            {lists.map((l) => (
+                              <option key={l.id} value={l.id}>
+                                {l.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <div className="auto-url-hint">
+                        <ExternalLink size={13} />
+                        <span>
+                          Lien public : <code>{origin}/forms/{formDraft.slug || '...'}</code>
+                        </span>
+                      </div>
+                    </section>
+
+                    <section className="auto-form-section">
+                      <div className="auto-form-section-head">
+                        <span>02 · Contenu visible par vos prospects</span>
+                        <small>Rendu en direct à droite</small>
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor="m-f-title">Titre public *</label>
+                        <input
+                          id="m-f-title"
+                          required
+                          maxLength={140}
+                          value={formDraft.title}
+                          onChange={(e) => setFormDraft((p) => ({ ...p, title: e.target.value }))}
+                          placeholder="Ex. Recevez votre devis assurance en 2 minutes"
+                        />
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor="m-f-desc">Sous-titre rassurant</label>
+                        <input
+                          id="m-f-desc"
+                          maxLength={400}
+                          value={formDraft.description}
+                          onChange={(e) => setFormDraft((p) => ({ ...p, description: e.target.value }))}
+                          placeholder="Ex. Guides pratiques auto, habitation et santé — sans spam."
+                        />
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor="m-f-btn">Texte du bouton d’action *</label>
+                        <input
+                          id="m-f-btn"
+                          required
+                          maxLength={60}
+                          value={formDraft.buttonLabel}
+                          onChange={(e) => setFormDraft((p) => ({ ...p, buttonLabel: e.target.value }))}
+                          placeholder="Je m’inscris"
+                        />
+                      </div>
+                    </section>
+
+                    <section className="auto-form-section">
+                      <div className="auto-form-section-head">
+                        <span>03 · Conformité RGPD &amp; confirmation</span>
+                        <small>Preuve horodatée</small>
+                      </div>
+                      <div className="form-field">
+                        <div className="auto-label-row">
+                          <label htmlFor="m-f-consent">Texte de consentement RGPD *</label>
+                          <span className="auto-char-count">{formDraft.consentText.length} / 500</span>
+                        </div>
+                        <textarea
+                          id="m-f-consent"
+                          required
+                          maxLength={500}
+                          rows={3}
+                          value={formDraft.consentText}
+                          onChange={(e) => setFormDraft((p) => ({ ...p, consentText: e.target.value }))}
+                        />
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor="m-f-success">Message affiché après inscription *</label>
+                        <input
+                          id="m-f-success"
+                          required
+                          maxLength={300}
+                          value={formDraft.successMessage}
+                          onChange={(e) => setFormDraft((p) => ({ ...p, successMessage: e.target.value }))}
+                        />
+                      </div>
+                      <label className={`auto-toggle-card ${formDraft.enabled ? 'is-on' : ''}`}>
+                        <div className="auto-toggle-card-left">
+                          <input
+                            type="checkbox"
+                            checked={formDraft.enabled}
+                            onChange={(e) => setFormDraft((p) => ({ ...p, enabled: e.target.checked }))}
+                          />
+                          <div>
+                            <strong>{formDraft.enabled ? 'Formulaire en ligne' : 'Formulaire en pause'}</strong>
+                            <small>
+                              {formDraft.enabled
+                                ? 'Accessible immédiatement aux visiteurs et intégré via HTML.'
+                                : 'Masqué temporairement (les anciennes inscriptions sont conservées).'}
+                            </small>
+                          </div>
+                        </div>
+                        <span className={`pill ${formDraft.enabled ? 'pill-green' : 'pill-neutral'}`}>
+                          {formDraft.enabled ? 'Actif' : 'Brouillon'}
+                        </span>
+                      </label>
+                    </section>
                   </div>
-                  <div className="auto-form-preview">
-                    <div className="auto-email-brand">ASSURIALIS</div>
-                    <h3>{formDraft.title || 'Titre du formulaire'}</h3>
-                    {formDraft.description && <p>{formDraft.description}</p>}
-                    <div className="auto-fp-input">Prénom</div>
-                    <div className="auto-fp-input">Nom</div>
-                    <div className="auto-fp-input">Adresse e-mail *</div>
-                    <div className="auto-fp-consent">
-                      <span className="auto-fp-box" />
-                      <span>{formDraft.consentText || 'Texte de consentement RGPD'}</span>
+
+                  {/* Realistic Browser Window Live Preview */}
+                  <div className="auto-preview-pane">
+                    <div className="auto-preview-topbar">
+                      <div className="auto-preview-head">
+                        <Eye size={14} /> Aperçu en direct
+                      </div>
+                      <div className="auto-preview-switch">
+                        <button
+                          type="button"
+                          className={formPreviewTab === 'form' ? 'is-active' : ''}
+                          onClick={() => setFormPreviewTab('form')}
+                        >
+                          Formulaire
+                        </button>
+                        <button
+                          type="button"
+                          className={formPreviewTab === 'success' ? 'is-active' : ''}
+                          onClick={() => setFormPreviewTab('success')}
+                        >
+                          Confirmation
+                        </button>
+                      </div>
                     </div>
-                    <div className="auto-fp-btn">{formDraft.buttonLabel || 'Je m’inscris'}</div>
-                    <small>URL : /forms/{formDraft.slug || '...'}</small>
+
+                    <div className="auto-browser-frame">
+                      <div className="auto-browser-chrome">
+                        <span className="auto-browser-dots">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span className="auto-browser-url">
+                          {origin.replace(/^https?:\/\//, '')}/forms/{formDraft.slug || '...'}
+                        </span>
+                      </div>
+
+                      <div className="auto-browser-canvas">
+                        <div className="auto-form-preview">
+                          <div className="auto-email-brand">ASSURIALIS</div>
+                          <h3>{formDraft.title || 'Titre du formulaire'}</h3>
+                          {formDraft.description && <p>{formDraft.description}</p>}
+
+                          {formPreviewTab === 'form' ? (
+                            <>
+                              <div className="auto-fp-input">Prénom</div>
+                              <div className="auto-fp-input">Nom</div>
+                              <div className="auto-fp-input">Adresse e-mail *</div>
+                              <div className="auto-fp-consent">
+                                <span className="auto-fp-box" />
+                                <span>{formDraft.consentText || 'Texte de consentement RGPD'}</span>
+                              </div>
+                              <div className="auto-fp-btn">{formDraft.buttonLabel || 'Je m’inscris'}</div>
+                              <div className="auto-fp-trust">
+                                <ShieldCheck size={13} /> Données protégées · Consentement RGPD horodaté
+                              </div>
+                            </>
+                          ) : (
+                            <div className="auto-form-preview-success">
+                              <CheckCircle2 size={28} />
+                              <strong>{formDraft.successMessage || 'Merci, votre inscription a bien été enregistrée.'}</strong>
+                              <p>Votre consentement a bien été enregistré conformément au RGPD.</p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
-              <div className="auto-modal-foot">
-                <button type="button" className="button-secondary" onClick={() => setFormModalOpen(false)}>
-                  Annuler
-                </button>
-                <button type="submit" className="button-primary" disabled={saving}>
-                  {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
-                  {formDraft.id ? 'Enregistrer' : 'Publier le formulaire'}
-                </button>
+
+              <div className="auto-modal-foot-bar">
+                <span className="auto-modal-foot-hint">
+                  Appuyez sur <strong>Échap</strong> pour fermer sans enregistrer
+                </span>
+                <div className="auto-modal-foot-actions">
+                  <button type="button" className="button-secondary" onClick={() => setFormModalOpen(false)}>
+                    Annuler
+                  </button>
+                  <button type="submit" className="button-primary" disabled={saving}>
+                    {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
+                    {formDraft.id ? 'Enregistrer les modifications' : 'Publier le formulaire'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
