@@ -95,8 +95,8 @@ export async function GET(request: NextRequest) {
       orderBy: { name: 'asc' },
       select: { id: true, name: true, description: true, _count: { select: { members: true } } },
     }),
-    prisma.contactSegment.findMany({
-      orderBy: { name: 'asc' },
+    prisma.savedSegment.findMany({
+      orderBy: { updatedAt: 'desc' },
       select: { id: true, name: true, filters: true },
     }),
     prisma.tag.findMany({

@@ -167,7 +167,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
     const q = segment.filters.q ?? '';
     setQueryInput(q);
     setQuery(q);
-    setStatus(segment.filters.status ?? '');
+    setStatus(segment.filters.status && segment.filters.status !== 'ALL' ? segment.filters.status : '');
     setTag(segment.filters.tag ?? '');
     setListId(segment.filters.listId ?? '');
     setRoleOnly(Boolean(segment.filters.role));
