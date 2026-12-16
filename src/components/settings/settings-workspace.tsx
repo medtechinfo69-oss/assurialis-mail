@@ -2,20 +2,30 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
+import { signOut } from 'next-auth/react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   LoaderCircle,
+  Lock,
   Mail,
+  MailPlus,
   Pencil,
   Plus,
   RefreshCw,
   Send,
   Server,
   ShieldCheck,
+  Sparkles,
   Star,
   Trash2,
+  UserCog,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -46,6 +56,13 @@ type SettingsResponse = {
   error?: string;
 };
 
+type AdminProfile = {
+  id: string;
+  email: string;
+  name: string | null;
+  updatedAt: string;
+};
+
 type AccountForm = {
   label: string;
   providerPreset: SmtpPresetKey;
@@ -61,10 +78,69 @@ type AccountForm = {
   isEnabled: boolean;
 };
 
+const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }> = {
+  gmail: {
+    short: 'G',
+    color: '#c5221f',
+    bg: '#fce8e6',
+    helpUrl: 'https://myaccount.google.com/apppasswords',
+    helpLabel: 'Créer un mot de passe d’application Google',
+    steps: [
+      'Activez la validation en 2 étapes sur votre compte Google.',
+      'Cliquez sur « Créer un mot de passe d’application Google » ci-dessous.',
+      'Collez le code à 16 caractères ici (les espaces sont retirés automatiquement).',
+    ],
+  },
+  outlook: {
+    short: 'O',
+    color: '#0067b8',
+    bg: '#e5f1fb',
+    helpUrl: 'https://account.microsoft.com/security',
+    helpLabel: 'Ouvrir la sécurité Microsoft',
+    steps: [
+      'Activez l’authentification SMTP dans les paramètres de votre boîte Outlook/Hotmail.',
+      'Si la 2FA est active, générez un mot de passe d’application Microsoft.',
+    ],
+  },
+  yahoo: {
+    short: 'Y',
+    color: '#5f01d1',
+    bg: '#f2e7ff',
+    helpUrl: 'https://login.yahoo.com/myaccount/security',
+    helpLabel: 'Ouvrir la sécurité Yahoo',
+    steps: [
+      'Ouvrez « Sécurité du compte » dans Yahoo.',
+      'Générez un mot de passe d’application puis collez-le ci-dessous.',
+    ],
+  },
+  brevo: {
+    short: 'B',
+    color: '#0b996e',
+    bg: '#e3f7f0',
+    helpUrl: 'https://app.brevo.com/settings/keys/smtp',
+    helpLabel: 'Clés SMTP Brevo',
+    steps: [
+      'Créez une clé SMTP gratuite sur Brevo (jusqu’à 300 e-mails/j gratuits, plus ensuite).',
+      'Copiez l’identifiant SMTP et la clé SMTP dans « Options avancées ».',
+    ],
+  },
+  workspace: {
+    short: 'W',
+    color: '#0b7b86',
+    bg: '#e4f6f8',
+    helpUrl: 'https://myaccount.google.com/apppasswords',
+    helpLabel: 'Mot de passe d’application Workspace',
+  },
+  ovh: { short: 'OV', color: '#0B2A5B', bg: '#e8eef7' },
+  ses: { short: 'AS', color: '#b45309', bg: '#fef3c7' },
+  custom: { short: '✦', color: '#334155', bg: '#eef2f6' },
+};
+
 function defaultForm(preset?: SmtpPreset): AccountForm {
+  const key = preset?.key ?? 'gmail';
   return {
-    label: preset?.key === 'gmail' ? 'Gmail secondaire' : preset?.label || 'Nouveau compte SMTP',
-    providerPreset: preset?.key ?? 'gmail',
+    label: key === 'gmail' ? 'Gmail secondaire' : preset?.label.split('(')[0]?.trim() || 'Nouveau compte',
+    providerPreset: key,
     host: preset?.host ?? 'smtp.gmail.com',
     port: preset?.port ?? 465,
     username: '',
@@ -85,33 +161,62 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(d);
 }
 
+function isSimpleProvider(key: SmtpPresetKey) {
+  return key === 'gmail' || key === 'outlook' || key === 'yahoo' || key === 'workspace';
+}
+
 export function SettingsWorkspace() {
   const [data, setData] = useState<SettingsResponse | null>(null);
+  const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>(defaultForm());
+  const [showSmtpPw, setShowSmtpPw] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingEnv, setTestingEnv] = useState(false);
   const [testTo, setTestTo] = useState('');
+
+  // Quick Send state
   const [quickAccount, setQuickAccount] = useState('env');
   const [quickTo, setQuickTo] = useState('');
   const [quickSubject, setQuickSubject] = useState('');
   const [quickBody, setQuickBody] = useState('');
   const [quickSending, setQuickSending] = useState(false);
 
+  // Admin Login Account edit state
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showAdminPw, setShowAdminPw] = useState(false);
+  const [savingAdmin, setSavingAdmin] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/settings/smtp', { cache: 'no-store' });
-      const payload = (await res.json().catch(() => ({}))) as SettingsResponse;
+      const [smtpRes, accountRes] = await Promise.all([
+        fetch('/api/settings/smtp', { cache: 'no-store' }),
+        fetch('/api/settings/account', { cache: 'no-store' }),
+      ]);
+      const payload = (await smtpRes.json().catch(() => ({}))) as SettingsResponse;
       setData(payload);
       if (payload.envStatus?.fromEmail && !testTo) {
         setTestTo(payload.envStatus.fromEmail);
       }
+      if (accountRes.ok) {
+        const acc = (await accountRes.json().catch(() => ({}))) as { user?: AdminProfile };
+        if (acc.user) {
+          setAdminProfile(acc.user);
+          setAdminName(acc.user.name ?? 'Administrateur Assurialis');
+          setAdminEmail(acc.user.email);
+        }
+      }
     } catch {
-      toast.error('Impossible de charger les paramètres SMTP.');
+      toast.error('Impossible de charger les paramètres.');
     } finally {
       setLoading(false);
     }
@@ -126,14 +231,17 @@ export function SettingsWorkspace() {
     const preset = data?.presets.find((p) => p.key === presetKey);
     setEditingId(null);
     setForm(defaultForm(preset));
+    setShowSmtpPw(false);
+    setShowAdvanced(!isSimpleProvider(presetKey));
     setModalOpen(true);
   }
 
   function openEdit(account: SafeSmtpAccount) {
+    const presetKey = (account.providerPreset as SmtpPresetKey) || 'custom';
     setEditingId(account.id);
     setForm({
       label: account.label,
-      providerPreset: (account.providerPreset as SmtpPresetKey) || 'custom',
+      providerPreset: presetKey,
       host: account.host,
       port: account.port,
       username: account.username,
@@ -145,6 +253,8 @@ export function SettingsWorkspace() {
       isDefault: account.isDefault,
       isEnabled: account.isEnabled,
     });
+    setShowSmtpPw(false);
+    setShowAdvanced(false);
     setModalOpen(true);
   }
 
@@ -156,21 +266,27 @@ export function SettingsWorkspace() {
       host: preset?.host ?? curr.host,
       port: preset?.port ?? curr.port,
       dailyLimit: preset?.dailyLimit ?? curr.dailyLimit,
+      label: editingId ? curr.label : (presetKey === 'gmail' ? 'Gmail secondaire' : preset?.label.split('(')[0]?.trim() || curr.label),
     }));
+    if (!isSimpleProvider(presetKey)) setShowAdvanced(true);
   }
 
   async function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     try {
+      const normalizedPw = isSimpleProvider(form.providerPreset)
+        ? form.password.replace(/\s+/g, '')
+        : form.password;
+      const usernameVal = form.username.trim() || form.fromEmail.trim().toLowerCase();
       const payload = editingId
         ? {
             label: form.label,
             providerPreset: form.providerPreset,
             host: form.host,
             port: Number(form.port),
-            username: form.username,
-            ...(form.password.trim() ? { password: form.password.replace(/\s+/g, '') } : {}),
+            username: usernameVal,
+            ...(normalizedPw.trim() ? { password: normalizedPw } : {}),
             fromEmail: form.fromEmail,
             fromName: form.fromName,
             replyTo: form.replyTo,
@@ -180,11 +296,10 @@ export function SettingsWorkspace() {
           }
         : {
             ...form,
+            username: usernameVal,
             port: Number(form.port),
             dailyLimit: Number(form.dailyLimit),
-            password: form.providerPreset === 'gmail' || form.providerPreset === 'workspace'
-              ? form.password.replace(/\s+/g, '')
-              : form.password,
+            password: normalizedPw,
           };
       const res = await fetch(editingId ? `/api/settings/smtp/${editingId}` : '/api/settings/smtp', {
         method: editingId ? 'PATCH' : 'POST',
@@ -193,7 +308,7 @@ export function SettingsWorkspace() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Enregistrement impossible.');
-      toast.success(editingId ? 'Compte SMTP mis à jour.' : 'Nouveau compte SMTP enregistré.');
+      toast.success(editingId ? 'Compte e-mail mis à jour avec succès.' : 'Nouvelle adresse d’envoi ajoutée !');
       setModalOpen(false);
       await load();
     } catch (error) {
@@ -203,13 +318,50 @@ export function SettingsWorkspace() {
     }
   }
 
+  async function saveAdminAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (newPassword && newPassword !== confirmPassword) {
+      toast.error('Les deux nouveaux mots de passe ne correspondent pas.');
+      return;
+    }
+    setSavingAdmin(true);
+    try {
+      const res = await fetch('/api/settings/account', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword,
+          name: adminName,
+          email: adminEmail,
+          newPassword: newPassword || '',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Mise à jour impossible.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      if (json.mustRelogin) {
+        toast.success('Identifiants mis à jour ! Reconnectez-vous avec votre nouvel e-mail / mot de passe.');
+        setTimeout(() => { void signOut({ callbackUrl: '/login' }); }, 1400);
+      } else {
+        toast.success('Profil administrateur mis à jour.');
+        await load();
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erreur lors de la mise à jour.');
+    } finally {
+      setSavingAdmin(false);
+    }
+  }
+
   async function deleteAccount(account: SafeSmtpAccount) {
     if (!window.confirm(`Supprimer le compte d’envoi ${account.fromEmail} ? Les campagnes associées resteront conservées.`)) return;
     try {
       const res = await fetch(`/api/settings/smtp/${account.id}`, { method: 'DELETE' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Suppression impossible.');
-      toast.success('Compte SMTP supprimé.');
+      toast.success('Compte supprimé.');
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Erreur lors de la suppression.');
@@ -227,8 +379,8 @@ export function SettingsWorkspace() {
         body: JSON.stringify({ to: recipient.trim() }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Le test SMTP a échoué.');
-      toast.success(json.message || 'E-mail de test envoyé.');
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Échec du test.');
+      toast.success(`Test réussi depuis ${account.fromEmail} !`);
       await load();
     } catch (error) {
       toast.error('Échec du test SMTP', { description: error instanceof Error ? error.message : 'Vérifiez vos identifiants.' });
@@ -240,7 +392,7 @@ export function SettingsWorkspace() {
 
   async function testEnvSmtp() {
     if (!testTo.trim()) {
-      toast.error('Indiquez une adresse e-mail de destination pour le test.');
+      toast.error('Indiquez une adresse de destination.');
       return;
     }
     setTestingEnv(true);
@@ -284,8 +436,10 @@ export function SettingsWorkspace() {
 
   const env = data?.envStatus;
   const activePreset = data?.presets.find((p) => p.key === form.providerPreset);
+  const activeMeta = PROVIDER_META[form.providerPreset] ?? PROVIDER_META.custom;
   const enabledDbAccounts = (data?.accounts ?? []).filter((a) => a.isEnabled);
   const envExtraCap = env?.smtpReady && !enabledDbAccounts.some((a) => a.fromEmail === env.fromEmail) ? 400 : 0;
+  const totalAccounts = enabledDbAccounts.length + (envExtraCap ? 1 : 0);
   const totalCapacity = enabledDbAccounts.reduce((sum, a) => sum + a.dailyLimit, 0) + envExtraCap;
 
   return (
@@ -297,32 +451,201 @@ export function SettingsWorkspace() {
     >
       <div className="page-heading">
         <div>
-          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI · SANS DOMAINE REQUIS</div>
+          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI & SÉCURITÉ</div>
           <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
-          <p>Connectez plusieurs boîtes Gmail, Outlook, Yahoo ou Brevo — l’application répartit automatiquement vos campagnes. Capacité totale estimée : <strong>{totalCapacity.toLocaleString('fr-FR')} e-mails / jour</strong>.</p>
+          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo ou Brevo sans aucun domaine requis, et gérez vos identifiants de connexion.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'campaign-spin' : ''} /> Actualiser
           </button>
           <button type="button" className="button-primary" onClick={() => openCreate('gmail')}>
-            <Plus size={15} /> Ajouter un e-mail d’envoi
+            <MailPlus size={16} /> Ajouter un e-mail d’envoi
           </button>
         </div>
       </div>
 
-      {/* Security & Deliverability Note */}
-      <div className="settings-advisory">
-        <ShieldCheck size={17} />
-        <div>
-          <strong>Aucun domaine requis — Multi-expéditeurs chiffrés AES-256-GCM.</strong>
-          <p>
-            Ajoutez simplement vos adresses <strong>Gmail</strong>, <strong>Outlook/Hotmail</strong>, <strong>Yahoo</strong> ou <strong>Brevo</strong> avec leur mot de passe d’application.
-            Les mots de passe sont chiffrés avec <code>AUTH_SECRET</code> et ne sont jamais renvoyés au navigateur.
-            En ajoutant plusieurs comptes (ex. 3 boîtes Gmail à 400/j), vos campagnes tournent automatiquement pour envoyer jusqu’à <strong>1 200+ e-mails / jour</strong> sans aucun domaine personnalisé.
-          </p>
+      {/* Live Capacity KPI Strip */}
+      <div className="settings-kpi-strip">
+        <div className="settings-kpi-card card-surface">
+          <span className="settings-kpi-icon kpi-navy"><Mail size={20} /></span>
+          <div>
+            <strong>{totalAccounts}</strong>
+            <small>Compte(s) d’envoi actif(s)</small>
+          </div>
+        </div>
+        <div className="settings-kpi-card card-surface">
+          <span className="settings-kpi-icon kpi-teal"><Sparkles size={20} /></span>
+          <div>
+            <strong>{totalCapacity.toLocaleString('fr-FR')}</strong>
+            <small>Capacité estimée / jour</small>
+          </div>
+        </div>
+        <div className="settings-kpi-card card-surface">
+          <span className="settings-kpi-icon kpi-green"><ShieldCheck size={20} /></span>
+          <div>
+            <strong>{totalAccounts > 1 ? 'Rotation active' : 'Direct prêt'}</strong>
+            <small>Chiffrement AES-256-GCM · Sans domaine</small>
+          </div>
         </div>
       </div>
+
+      {/* Multiple SMTP Accounts — Moved right to the top for clarity */}
+      <section className="card-surface settings-card">
+        <div className="settings-card-head">
+          <div>
+            <span className="eyebrow text-teal">MULTI-EXPÉDITEURS SMTP</span>
+            <h2>Mes adresses d’envoi ({data?.accounts.length ?? 0})</h2>
+            <p>Cliquez sur « Modifier » pour changer l’adresse e-mail, le nom affiché ou le mot de passe d’application à tout moment.</p>
+          </div>
+          <button type="button" className="button-primary" onClick={() => openCreate('gmail')}>
+            <Plus size={15} /> Nouveau compte
+          </button>
+        </div>
+
+        {data?.error && (
+          <div className="campaign-error-banner">
+            <AlertTriangle size={15} />
+            <span>{data.error}</span>
+          </div>
+        )}
+
+        {loading && !data ? (
+          <div className="campaign-loading"><LoaderCircle size={17} className="campaign-spin" /> Chargement des comptes…</div>
+        ) : data && data.accounts.length > 0 ? (
+          <div className="settings-accounts-list">
+            {data.accounts.map((account) => {
+              const pMeta = PROVIDER_META[(account.providerPreset as SmtpPresetKey) || 'custom'] ?? PROVIDER_META.custom;
+              return (
+                <article key={account.id} className={`settings-account-row ${account.isEnabled ? '' : 'account-disabled'}`}>
+                  <div className="settings-account-icon" style={{ background: pMeta.bg, color: pMeta.color, fontWeight: 800, fontSize: 15 }}>
+                    {pMeta.short}
+                  </div>
+                  <div className="settings-account-body">
+                    <div className="settings-account-title">
+                      <strong>{account.fromName} · {account.fromEmail}</strong>
+                      {account.isDefault && <span className="account-badge badge-default"><Star size={11} /> Par défaut</span>}
+                      {account.isEnabled ? (
+                        <span className="pill pill-green">Actif</span>
+                      ) : (
+                        <span className="pill pill-neutral">Désactivé</span>
+                      )}
+                    </div>
+                    <p>
+                      <b>{account.label}</b> · {account.host}:{account.port} · Plafond <strong>{account.dailyLimit.toLocaleString('fr-FR')}</strong>/jour
+                    </p>
+                    <small className={account.lastTestError ? 'test-err' : account.lastTestedAt ? 'test-ok' : ''}>
+                      {account.lastTestError
+                        ? `Dernier test en échec (${formatDate(account.lastTestedAt)}) : ${account.lastTestError}`
+                        : account.lastTestedAt
+                          ? `Test réussi le ${formatDate(account.lastTestedAt)}`
+                          : 'Prêt — cliquez sur « Tester » pour vérifier la connexion'}
+                    </small>
+                  </div>
+                  <div className="settings-account-actions">
+                    <button type="button" className="button-secondary" onClick={() => void testAccount(account)} disabled={testingId === account.id}>
+                      {testingId === account.id ? <LoaderCircle size={14} className="campaign-spin" /> : <Send size={14} />} Tester
+                    </button>
+                    <button type="button" className="button-secondary" onClick={() => openEdit(account)}>
+                      <Pencil size={14} /> Modifier
+                    </button>
+                    <button type="button" className="icon-btn-danger" onClick={() => void deleteAccount(account)} title="Supprimer" aria-label="Supprimer">
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="settings-empty-pro">
+            <div className="settings-empty-icon"><MailPlus size={26} /></div>
+            <h3>Ajoutez vos boîtes d’envoi pour multiplier votre volume</h3>
+            <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez 2 ou 3 boîtes Gmail, Outlook, Yahoo ou Brevo : la rotation automatique répartira vos campagnes.</p>
+            <div className="settings-provider-grid-sm">
+              {(['gmail', 'outlook', 'yahoo', 'brevo'] as SmtpPresetKey[]).map((key) => (
+                <button key={key} type="button" className="provider-quick-btn" onClick={() => openCreate(key)}>
+                  <span style={{ background: PROVIDER_META[key].bg, color: PROVIDER_META[key].color }}>{PROVIDER_META[key].short}</span>
+                  <strong>{key === 'gmail' ? 'Gmail' : key === 'outlook' ? 'Outlook' : key === 'yahoo' ? 'Yahoo' : 'Brevo'}</strong>
+                  <small>+ Ajouter</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Admin Login Email & Password Management */}
+      <section className="card-surface settings-card">
+        <div className="settings-card-head">
+          <div>
+            <span className="eyebrow text-teal">ACCÈS ADMINISTRATEUR</span>
+            <h2>Modifier mon e-mail et mot de passe de connexion</h2>
+            <p>
+              Compte connecté actuellement : <strong>{adminProfile?.email || '—'}</strong>. La modification est enregistrée de façon sécurisée (hash bcrypt).
+            </p>
+          </div>
+          <UserCog size={20} />
+        </div>
+        <form className="settings-form" onSubmit={(e) => void saveAdminAccount(e)}>
+          <div className="settings-form-grid">
+            <div className="form-field">
+              <label htmlFor="admin-name">Nom d’affichage</label>
+              <input id="admin-name" required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Administrateur Assurialis" />
+            </div>
+            <div className="form-field">
+              <label htmlFor="admin-email">E-mail de connexion</label>
+              <input id="admin-email" type="email" required value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="votre@email.com" />
+            </div>
+            <div className="form-field">
+              <label htmlFor="admin-new-pw">Nouveau mot de passe (optionnel · min. 8 car.)</label>
+              <div className="pw-input-wrap">
+                <input
+                  id="admin-new-pw"
+                  type={showAdminPw ? 'text' : 'password'}
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Laisser vide pour garder l’actuel"
+                />
+                <button type="button" className="pw-eye-btn" onClick={() => setShowAdminPw((v) => !v)} aria-label="Afficher ou masquer">
+                  {showAdminPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+            <div className="form-field">
+              <label htmlFor="admin-confirm-pw">Confirmer le nouveau mot de passe</label>
+              <input
+                id="admin-confirm-pw"
+                type={showAdminPw ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Répétez le nouveau mot de passe"
+              />
+            </div>
+          </div>
+          <div className="settings-confirm-bar">
+            <div className="form-field" style={{ flex: 1, minWidth: 240 }}>
+              <label htmlFor="admin-cur-pw"><Lock size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />Mot de passe actuel (requis pour valider)</label>
+              <input
+                id="admin-cur-pw"
+                type={showAdminPw ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Votre mot de passe actuel"
+              />
+            </div>
+            <button type="submit" className="button-primary" disabled={savingAdmin}>
+              {savingAdmin ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
+              Enregistrer mes identifiants
+            </button>
+          </div>
+        </form>
+      </section>
 
       {/* Quick Send 1-to-1 Card */}
       <section className="card-surface settings-card">
@@ -330,9 +653,9 @@ export function SettingsWorkspace() {
           <div>
             <span className="eyebrow text-teal">ENVOI RAPIDE IMMÉDIAT</span>
             <h2>Envoyer un e-mail maintenant</h2>
-            <p>Envoyez un devis, un suivi ou un test directement depuis n’importe quel compte actif.</p>
+            <p>Envoyez un devis, une relance ou un test en 5 secondes depuis n’importe quel compte actif.</p>
           </div>
-          <Send size={18} />
+          <Send size={19} />
         </div>
         <form className="settings-form" onSubmit={(e) => void sendQuickMail(e)}>
           <div className="settings-form-grid">
@@ -372,10 +695,10 @@ export function SettingsWorkspace() {
         <div className="settings-card-head">
           <div>
             <span className="eyebrow text-teal">COMPTE SERVEUR PRINCIPAL (VERCEL)</span>
-            <h2>Variables d’environnement actives</h2>
-            <p>Les secrets sont protégés côté serveur et ne sont jamais affichés.</p>
+            <h2>Configuration serveur active</h2>
+            <p>Les mots de passe serveur restent chiffrés et ne sont jamais affichés.</p>
           </div>
-          <Server size={18} />
+          <Server size={19} />
         </div>
 
         <div className="settings-env-grid">
@@ -384,9 +707,9 @@ export function SettingsWorkspace() {
           <EnvPill label="Expéditeur principal" value={env?.fromEmail || 'Non configuré'} ok={Boolean(env?.fromEmail)} />
           <EnvPill label="Mot de passe SMTP" value={env?.passwordSet ? 'Configuré · protégé' : 'Manquant'} ok={Boolean(env?.passwordSet)} />
           <EnvPill label="APP_URL HTTPS" value={env?.appUrlReady ? 'Configuré' : 'À définir'} ok={Boolean(env?.appUrlReady)} />
-          <EnvPill label="File QStash (optionnel)" value={env?.qstashConfigured ? 'Active' : 'Envoi direct immédiat'} ok optional />
-          <EnvPill label="Webhook rebonds" value={env?.webhookConfigured ? 'Protégé' : 'Optionnel / recommandé'} ok={Boolean(env?.webhookConfigured)} optional />
-          <EnvPill label="Vercel Blob imports" value={env?.blobConfigured ? 'Prêt' : 'Manquant (gros imports)'} ok={Boolean(env?.blobConfigured)} optional />
+          <EnvPill label="Mode d’envoi" value={env?.qstashConfigured ? 'QStash actif' : 'Direct immédiat'} ok optional />
+          <EnvPill label="Webhook rebonds" value={env?.webhookConfigured ? 'Protégé' : 'Optionnel'} ok={Boolean(env?.webhookConfigured)} optional />
+          <EnvPill label="Stockage imports" value={env?.blobConfigured ? 'Vercel Blob prêt' : 'Optionnel'} ok={Boolean(env?.blobConfigured)} optional />
         </div>
 
         {env?.smtpReady && (
@@ -401,190 +724,210 @@ export function SettingsWorkspace() {
                 placeholder="destinataire@exemple.fr"
               />
             </div>
-            <button type="button" className="button-primary" onClick={() => void testEnvSmtp()} disabled={testingEnv}>
-              {testingEnv ? <LoaderCircle size={14} className="campaign-spin" /> : <Send size={14} />} Envoyer un e-mail de test
+            <button type="button" className="button-secondary" onClick={() => void testEnvSmtp()} disabled={testingEnv}>
+              {testingEnv ? <LoaderCircle size={14} className="campaign-spin" /> : <Send size={14} />} Tester le compte serveur
             </button>
           </div>
         )}
       </section>
 
-      {/* Multiple SMTP Accounts */}
-      <section className="card-surface settings-card">
-        <div className="settings-card-head">
-          <div>
-            <span className="eyebrow text-teal">MULTI-EXPÉDITEURS</span>
-            <h2>Autres adresses d’envoi ({data?.accounts.length ?? 0})</h2>
-            <p>Ajoutez plusieurs boîtes Gmail, Workspace, OVH ou relais SMTP. Chaque campagne peut utiliser l’expéditeur de votre choix.</p>
-          </div>
-          <Mail size={18} />
-        </div>
-
-        {data?.error && (
-          <div className="campaign-error-banner">
-            <AlertTriangle size={15} />
-            <span>{data.error}</span>
-          </div>
-        )}
-
-        {loading && !data ? (
-          <div className="campaign-loading"><LoaderCircle size={17} className="campaign-spin" /> Chargement des comptes…</div>
-        ) : data && data.accounts.length > 0 ? (
-          <div className="settings-accounts-list">
-            {data.accounts.map((account) => (
-              <article key={account.id} className={`settings-account-row ${account.isEnabled ? '' : 'account-disabled'}`}>
-                <div className="settings-account-icon"><Mail size={18} /></div>
-                <div className="settings-account-body">
-                  <div className="settings-account-title">
-                    <strong>{account.fromName} · {account.fromEmail}</strong>
-                    {account.isDefault && <span className="account-badge badge-default"><Star size={10} /> Par défaut</span>}
-                    {account.isConsumer && <span className="account-badge badge-warn">Boîte perso</span>}
-                    {!account.isEnabled && <span className="account-badge badge-off">Désactivé</span>}
-                  </div>
-                  <p>
-                    <b>{account.label}</b> · {account.host}:{account.port} · Plafond <strong>{account.dailyLimit.toLocaleString('fr-FR')}</strong>/jour
-                  </p>
-                  <small className={account.lastTestError ? 'test-err' : account.lastTestedAt ? 'test-ok' : ''}>
-                    {account.lastTestError
-                      ? `Dernier test en échec (${formatDate(account.lastTestedAt)}) : ${account.lastTestError}`
-                      : account.lastTestedAt
-                        ? `Test réussi le ${formatDate(account.lastTestedAt)}`
-                        : 'Pas encore testé'}
-                  </small>
-                </div>
-                <div className="settings-account-actions">
-                  <button type="button" className="button-secondary" onClick={() => void testAccount(account)} disabled={testingId === account.id}>
-                    {testingId === account.id ? <LoaderCircle size={13} className="campaign-spin" /> : <Send size={13} />} Tester
-                  </button>
-                  <button type="button" className="row-action" onClick={() => openEdit(account)} title="Modifier" aria-label="Modifier">
-                    <Pencil size={15} />
-                  </button>
-                  <button type="button" className="row-action" onClick={() => void deleteAccount(account)} title="Supprimer" aria-label="Supprimer">
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="settings-empty">
-            <KeyRound size={26} />
-            <h3>Aucun compte SMTP supplémentaire enregistré</h3>
-            <p>Votre compte principal Vercel (<strong>{env?.fromEmail || 'non défini'}</strong>) est prêt. Cliquez ci-dessous pour ajouter d’autres adresses d’envoi (Gmail, Workspace, Brevo, OVH…).</p>
-            <div className="settings-preset-chips">
-              <button type="button" className="button-secondary" onClick={() => openCreate('gmail')}>+ Gmail</button>
-              <button type="button" className="button-secondary" onClick={() => openCreate('workspace')}>+ Workspace</button>
-              <button type="button" className="button-secondary" onClick={() => openCreate('brevo')}>+ Brevo</button>
-              <button type="button" className="button-secondary" onClick={() => openCreate('ovh')}>+ OVH</button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Modal Add / Edit SMTP Account */}
+      {/* Modern Redesigned Modal: Add / Edit Email Account */}
       {modalOpen && (
-        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={editingId ? 'Modifier le compte SMTP' : 'Ajouter un compte SMTP'}>
-          <div className="dialog-card settings-modal">
-            <div className="dialog-head">
-              <div>
-                <span className="eyebrow text-teal">COMPTE D’ENVOI SMTP</span>
-                <h2>{editingId ? 'Modifier le compte' : 'Ajouter une adresse d’envoi'}</h2>
+        <div className="dialog-backdrop smtp-backdrop" role="dialog" aria-modal="true" aria-label={editingId ? 'Modifier le compte SMTP' : 'Ajouter un compte SMTP'} onClick={() => setModalOpen(false)}>
+          <motion.div
+            className="dialog-card smtp-modal-pro"
+            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.2 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="smtp-modal-header">
+              <div className="smtp-modal-title-wrap">
+                <span className="smtp-modal-badge" style={{ background: activeMeta.bg, color: activeMeta.color }}>
+                  {activeMeta.short}
+                </span>
+                <div>
+                  <span className="eyebrow text-teal">{editingId ? 'MODIFIER L’EXPÉDITEUR' : 'NOUVEL EXPÉDITEUR'}</span>
+                  <h2>{editingId ? 'Modifier l’e-mail & mot de passe' : 'Connecter une adresse d’envoi'}</h2>
+                </div>
               </div>
-              <button type="button" className="icon-button" onClick={() => setModalOpen(false)} aria-label="Fermer"><X size={16} /></button>
+              <button type="button" className="smtp-close-btn" onClick={() => setModalOpen(false)} aria-label="Fermer">
+                <X size={18} />
+              </button>
             </div>
 
-            <form onSubmit={(e) => void saveAccount(e)} className="settings-form">
-              <div className="settings-preset-row">
-                {(data?.presets ?? []).map((preset) => (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    className={`preset-pill ${form.providerPreset === preset.key ? 'active' : ''}`}
-                    onClick={() => applyPreset(preset.key)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-              {activePreset && <p className="settings-preset-note">{activePreset.note}</p>}
-
-              <div className="settings-form-grid">
-                <div className="form-field">
-                  <label htmlFor="smtp-label">Nom interne</label>
-                  <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail Commercial" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-from-name">Nom d’affichage (From)</label>
-                  <input id="smtp-from-name" required maxLength={120} value={form.fromName} onChange={(e) => setForm({ ...form, fromName: e.target.value })} placeholder="Assurialis" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-from-email">Adresse d’expédition (From)</label>
-                  <input id="smtp-from-email" type="email" required value={form.fromEmail} onChange={(e) => setForm({ ...form, fromEmail: e.target.value, username: form.username || e.target.value })} placeholder="equipe@assurialis.fr" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-reply-to">Adresse de réponse (optionnel)</label>
-                  <input id="smtp-reply-to" type="email" value={form.replyTo} onChange={(e) => setForm({ ...form, replyTo: e.target.value })} placeholder="contact@assurialis.fr" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-host">Serveur SMTP (hôte)</label>
-                  <input id="smtp-host" required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="smtp.gmail.com" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-port">Port</label>
-                  <select id="smtp-port" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}>
-                    <option value={465}>465 (SSL / TLS implicite)</option>
-                    <option value={587}>587 (STARTTLS)</option>
-                    <option value={2525}>2525 (Alternative STARTTLS)</option>
-                  </select>
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
-                  <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="votre-email@gmail.com" />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-password">{editingId ? 'Nouveau mot de passe (laisser vide = inchangé)' : 'Mot de passe / Mot de passe d’application'}</label>
-                  <input
-                    id="smtp-password"
-                    type="password"
-                    required={!editingId}
-                    autoComplete="new-password"
-                    value={form.password}
-                    onChange={(e) => setForm({ ...form, password: e.target.value })}
-                    placeholder={editingId ? '••••••••••••' : '16 caractères (Google) ou clé SMTP'}
-                  />
-                </div>
-                <div className="form-field">
-                  <label htmlFor="smtp-daily-limit">Plafond quotidien (e-mails/jour)</label>
-                  <input id="smtp-daily-limit" type="number" min={1} max={100000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
-                </div>
-                <div className="form-field settings-checkbox-group">
-                  <label><input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} /> Compte actif</label>
-                  <label><input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} /> Expéditeur par défaut</label>
+            <form onSubmit={(e) => void saveAccount(e)} className="smtp-modal-body">
+              {/* Step 1: Visual Provider Cards */}
+              <div>
+                <div className="smtp-step-label">1. Choisissez votre fournisseur</div>
+                <div className="provider-cards-grid">
+                  {(data?.presets ?? []).map((preset) => {
+                    const meta = PROVIDER_META[preset.key] ?? PROVIDER_META.custom;
+                    const active = form.providerPreset === preset.key;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        className={`provider-card ${active ? 'is-selected' : ''}`}
+                        onClick={() => applyPreset(preset.key)}
+                      >
+                        <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
+                          {meta.short}
+                        </span>
+                        <span className="provider-card-text">
+                          <strong>{preset.label.split('(')[0]?.trim()}</strong>
+                          <small>{preset.dailyLimit.toLocaleString('fr-FR')}/jour</small>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="dialog-actions">
+              {/* Guided Helper Box */}
+              {activePreset && (
+                <div className="smtp-guide-box">
+                  <div className="smtp-guide-head">
+                    <KeyRound size={16} />
+                    <strong>{activePreset.note}</strong>
+                  </div>
+                  {activeMeta.steps && (
+                    <ol className="smtp-guide-steps">
+                      {activeMeta.steps.map((s) => <li key={s}>{s}</li>)}
+                    </ol>
+                  )}
+                  {activeMeta.helpUrl && (
+                    <a href={activeMeta.helpUrl} target="_blank" rel="noreferrer" className="smtp-guide-link">
+                      {activeMeta.helpLabel} <ExternalLink size={13} />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Step 2: Clean Essential Fields */}
+              <div>
+                <div className="smtp-step-label">2. Renseignez votre adresse et mot de passe</div>
+                <div className="settings-form-grid">
+                  <div className="form-field">
+                    <label htmlFor="smtp-from-email">Adresse e-mail *</label>
+                    <input
+                      id="smtp-from-email"
+                      type="email"
+                      required
+                      value={form.fromEmail}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((curr) => ({
+                          ...curr,
+                          fromEmail: val,
+                          username: isSimpleProvider(curr.providerPreset) || !curr.username ? val : curr.username,
+                        }));
+                      }}
+                      placeholder="exemple@gmail.com"
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="smtp-password">
+                      {editingId ? 'Nouveau mot de passe (vide = inchangé)' : 'Mot de passe d’application *'}
+                    </label>
+                    <div className="pw-input-wrap">
+                      <input
+                        id="smtp-password"
+                        type={showSmtpPw ? 'text' : 'password'}
+                        required={!editingId}
+                        autoComplete="new-password"
+                        value={form.password}
+                        onChange={(e) => setForm({ ...form, password: e.target.value })}
+                        placeholder={editingId ? '•••••••••••• (inchangé)' : 'xxxx xxxx xxxx xxxx'}
+                      />
+                      <button type="button" className="pw-eye-btn" onClick={() => setShowSmtpPw((v) => !v)} aria-label="Afficher ou masquer">
+                        {showSmtpPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="smtp-from-name">Nom affiché chez le client *</label>
+                    <input id="smtp-from-name" required maxLength={120} value={form.fromName} onChange={(e) => setForm({ ...form, fromName: e.target.value })} placeholder="Assurialis" />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="smtp-label">Nom interne du compte *</label>
+                    <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail 2" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Collapsible Advanced Section */}
+              <div className="smtp-advanced-wrap">
+                <button type="button" className="smtp-advanced-toggle" onClick={() => setShowAdvanced((v) => !v)}>
+                  <span>Options avancées (serveur SMTP, port, limite quotidienne)</span>
+                  {showAdvanced ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </button>
+                {showAdvanced && (
+                  <div className="settings-form-grid smtp-advanced-grid">
+                    <div className="form-field">
+                      <label htmlFor="smtp-host">Serveur SMTP (hôte)</label>
+                      <input id="smtp-host" required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="smtp.gmail.com" />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="smtp-port">Port SMTP</label>
+                      <select id="smtp-port" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}>
+                        <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH)</option>
+                        <option value={587}>587 (STARTTLS — Outlook, Brevo, SES)</option>
+                        <option value={2525}>2525 (Alternative STARTTLS)</option>
+                      </select>
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
+                      <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="exemple@gmail.com" />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="smtp-reply-to">E-mail de réponse (optionnel)</label>
+                      <input id="smtp-reply-to" type="email" value={form.replyTo} onChange={(e) => setForm({ ...form, replyTo: e.target.value })} placeholder="Même adresse si vide" />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="smtp-limit">Limite quotidienne d’envoi</label>
+                      <input id="smtp-limit" type="number" min={1} max={100000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Clean Toggles */}
+              <div className="smtp-toggles-row">
+                <label className="smtp-toggle-pill">
+                  <input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} />
+                  <span>Compte actif (inclus dans la rotation automatique)</span>
+                </label>
+                <label className="smtp-toggle-pill">
+                  <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
+                  <span>Compte par défaut</span>
+                </label>
+              </div>
+
+              <div className="smtp-modal-footer">
                 <button type="button" className="button-secondary" onClick={() => setModalOpen(false)}>Annuler</button>
                 <button type="submit" className="button-primary" disabled={saving}>
-                  {saving ? <LoaderCircle size={14} className="campaign-spin" /> : <CheckCircle2 size={14} />}
-                  {editingId ? 'Enregistrer' : 'Ajouter le compte'}
+                  {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
+                  {editingId ? 'Enregistrer les modifications' : 'Connecter cette adresse'}
                 </button>
               </div>
             </form>
-          </div>
+          </motion.div>
         </div>
       )}
     </motion.div>
   );
 }
 
-function EnvPill({ label, value, ok, optional = false }: { label: string; value: string; ok: boolean; optional?: boolean }) {
+function EnvPill({ label, value, ok, optional }: { label: string; value: string; ok?: boolean; optional?: boolean }) {
+  const cls = ok ? 'env-ok' : optional ? 'env-opt' : 'env-miss';
   return (
-    <div className={`env-pill ${ok ? 'env-ok' : optional ? 'env-opt' : 'env-miss'}`}>
+    <div className={`env-pill ${cls}`}>
       <div className="env-pill-top">
         <span>{label}</span>
-        {ok ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+        {ok ? <CheckCircle2 size={14} /> : optional ? <AlertTriangle size={14} /> : <AlertTriangle size={14} />}
       </div>
-      <strong>{value}</strong>
+      <strong title={value}>{value}</strong>
     </div>
   );
 }

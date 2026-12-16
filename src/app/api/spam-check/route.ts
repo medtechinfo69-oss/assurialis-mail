@@ -31,6 +31,8 @@ export async function POST(request: NextRequest) {
 
   let senderDomainVerified: boolean | null = null;
   let hasSmtpAccount = false;
+  let enabledSmtpCount = 0;
+  let dailyCapacity = 0;
   let consumer = Boolean(email && isConsumerMailbox(process.env.SMTP_HOST || '', email));
 
   try {
@@ -38,14 +40,25 @@ export async function POST(request: NextRequest) {
       const domain = await prisma.sendingDomain.findUnique({ where: { domain: domainPart } });
       if (domain) senderDomainVerified = isDomainVerifiedForCurrentProvider(domain);
     }
-    const account = email
-      ? await prisma.smtpAccount.findUnique({ where: { fromEmail: email }, select: { id: true, host: true, fromEmail: true } })
-      : null;
-    if (account) {
+    const enabledAccounts = await prisma.smtpAccount.findMany({
+      where: { isEnabled: true },
+      select: { id: true, host: true, fromEmail: true, dailyLimit: true },
+    });
+    enabledSmtpCount = enabledAccounts.length;
+    dailyCapacity = enabledAccounts.reduce((s, a) => s + a.dailyLimit, 0);
+    const matched = email ? enabledAccounts.find((a) => a.fromEmail === email) : null;
+    if (matched) {
       hasSmtpAccount = true;
-      consumer = isConsumerMailbox(account.host, account.fromEmail);
-    } else if (process.env.SMTP_HOST && process.env.SMTP_PASSWORD) {
+      consumer = isConsumerMailbox(matched.host, matched.fromEmail);
+    }
+    const envReady = Boolean(process.env.SMTP_HOST && process.env.SMTP_PASSWORD && process.env.SMTP_FROM_EMAIL);
+    if (envReady) {
       hasSmtpAccount = true;
+      const envEmail = process.env.SMTP_FROM_EMAIL!.trim().toLowerCase();
+      if (!enabledAccounts.some((a) => a.fromEmail === envEmail)) {
+        enabledSmtpCount += 1;
+        dailyCapacity += 400;
+      }
     }
   } catch {
     // Non-blocking enrichment
@@ -61,6 +74,8 @@ export async function POST(request: NextRequest) {
     senderDomainVerified,
     isConsumerMailbox: consumer,
     hasSmtpAccount,
+    enabledSmtpCount,
+    dailyCapacity,
     imageCount: data.imageCount,
   });
 

@@ -25,8 +25,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const input = credentialSchema.safeParse(rawCredentials);
         if (!input.success) return null;
         const email = input.data.email.trim().toLowerCase();
-        const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-        if (!adminEmail || email !== adminEmail) return null;
         const user = await prisma.user.findUnique({ where: { email } });
         if (!user || !user.isActive) return null;
         const passwordIsValid = await compare(input.data.password, user.passwordHash);

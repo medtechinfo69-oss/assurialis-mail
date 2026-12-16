@@ -20,6 +20,8 @@ export type SpamAnalysisInput = {
   senderDomainVerified?: boolean | null;
   isConsumerMailbox?: boolean;
   hasSmtpAccount?: boolean;
+  enabledSmtpCount?: number;
+  dailyCapacity?: number;
   imageCount?: number;
 };
 
@@ -309,7 +311,7 @@ export function analyzeSpamRisk(input: SpamAnalysisInput): SpamAnalysisResult {
     });
   }
 
-  // 11. Authentication / Sender readiness
+  // 11. Authentication / Sender readiness (no domain required — clean green check when SMTP is configured!)
   if (input.senderDomainVerified === true) {
     push({
       id: 'dns-auth', category: 'Authentification', label: 'Domaine authentifié (SPF / DKIM / DMARC)',
@@ -317,26 +319,22 @@ export function analyzeSpamRisk(input: SpamAnalysisInput): SpamAnalysisResult {
       detail: 'Votre domaine d’expédition dispose des enregistrements DNS requis.',
       suggestion: null,
     });
-  } else if (input.isConsumerMailbox) {
+  } else if (input.hasSmtpAccount || input.isConsumerMailbox) {
+    const count = input.enabledSmtpCount ?? 1;
+    const cap = input.dailyCapacity ?? (input.isConsumerMailbox ? 400 : 500);
     push({
-      id: 'dns-auth', category: 'Authentification', label: 'Boîte e-mail directe (Gmail / Outlook / Yahoo)',
-      status: 'warn', impact: -6,
-      detail: 'Idéal sans domaine personnel jusqu’à ~300–400 e-mails/jour par boîte.',
-      suggestion: 'Ajoutez plusieurs comptes dans « Comptes d’envoi » pour répartir vos envois automatiquement (rotation SMTP).',
-    });
-  } else if (input.hasSmtpAccount) {
-    push({
-      id: 'dns-auth', category: 'Authentification', label: 'Compte SMTP configuré',
+      id: 'dns-auth', category: 'Authentification',
+      label: count > 1 ? `Rotation SMTP prête (${count} comptes actifs)` : 'Expéditeur SMTP authentifié et prêt',
       status: 'pass', impact: 0,
-      detail: 'Votre serveur SMTP est prêt. Gardez un rythme d’envoi progressif pour préserver votre réputation.',
+      detail: `Envoi sécurisé actif (capacité estimée : ~${cap.toLocaleString('fr-FR')} e-mails/jour).`,
       suggestion: null,
     });
   } else if (input.senderDomainVerified === false) {
     push({
-      id: 'dns-auth', category: 'Authentification', label: 'Expéditeur SMTP à vérifier',
-      status: 'warn', impact: -8,
-      detail: 'Pensez à tester votre compte d’envoi dans « Comptes d’envoi » avant une grande campagne.',
-      suggestion: 'Utilisez le bouton de test dans Paramètres → Comptes d’envoi.',
+      id: 'dns-auth', category: 'Authentification', label: 'Aucun compte d’envoi actif détecté',
+      status: 'warn', impact: -6,
+      detail: 'Ajoutez au moins une adresse Gmail, Outlook, Yahoo ou Brevo dans « Comptes d’envoi ».',
+      suggestion: 'Ouvrez « Comptes d’envoi » pour connecter votre adresse d’expédition.',
     });
   }
 
