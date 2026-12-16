@@ -29,7 +29,7 @@ export async function GET() {
     return NextResponse.json({
       templates: BUILT_IN_TEMPLATES,
       storageAvailable: false,
-      storageMessage: 'Les modèles intégrés sont consultables. La sauvegarde nécessite la base de données configurée et la migration Phase 3 appliquée.',
+      storageMessage: 'Les modèles intégrés sont consultables. La sauvegarde nécessite la base de données configurée et les migrations appliquées.',
     });
   }
 }

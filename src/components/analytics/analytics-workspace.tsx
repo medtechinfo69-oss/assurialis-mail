@@ -296,7 +296,7 @@ export function AnalyticsWorkspace() {
     >
       <div className="page-heading analytics-heading">
         <div>
-          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 5 · ANALYSES & RAPPORTS</div>
+          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> ANALYSES & RAPPORTS</div>
           <h1>Vos résultats, en un coup d’œil.</h1>
           <p>
             {data?.selectedCampaign

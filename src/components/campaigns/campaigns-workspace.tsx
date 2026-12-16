@@ -585,7 +585,7 @@ export function CampaignsWorkspace() {
       <div className="page-wrap campaigns-page campaign-editor-page">
         <div className="campaign-editor-topbar">
           <button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button>
-          <div><span className="eyebrow text-teal">PHASE 4 · CRÉATION</span><h1>{editingId ? 'Modifier le brouillon' : 'Créer une campagne'}</h1></div>
+          <div><span className="eyebrow text-teal">CRÉATION</span><h1>{editingId ? 'Modifier le brouillon' : 'Créer une campagne'}</h1></div>
           <button type="button" className="button-primary button-small" onClick={() => void saveDraft()} disabled={saving}><Save size={14} /> {saving ? 'Enregistrement…' : 'Enregistrer'}</button>
         </div>
         <form className="campaign-editor-grid" onSubmit={(event) => void saveDraft(event)}>
@@ -764,7 +764,7 @@ export function CampaignsWorkspace() {
 
   return (
     <div className="page-wrap campaigns-page">
-      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 4 · CAMPAGNES EN DIRECT</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les envois en temps réel.</p></div><div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Tester score spam</Link><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
+      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> CAMPAGNES EN DIRECT</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les envois en temps réel.</p></div><div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Tester score spam</Link><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
       {storageError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{storageError} La migration de campagne doit être appliquée avant d’utiliser cet écran.</span><button type="button" onClick={() => void loadWorkspace()}>Réessayer</button></div>}
       {data && <>
         <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? `Prêt à envoyer (${(live?.smtp.remainingToday ?? data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} restants / ${(live?.smtp.dailyCapacity ?? data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} e-mails/j).` : 'Ajoutez un compte e-mail pour commencer.'}</strong><span>{canSend ? 'Aucun domaine requis : rotation automatique multi-comptes SMTP active et suivi temps réel activé.' : 'Connectez Gmail, Outlook, Mailjet ou Amazon SES dans Comptes d’envoi.'}</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>

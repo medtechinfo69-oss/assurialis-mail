@@ -14,7 +14,7 @@ export async function GET() {
     const forms = await prisma.signupForm.findMany({ orderBy: { createdAt: 'desc' } });
     return NextResponse.json({ forms }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
-    return NextResponse.json({ forms: [], error: 'Migration Phase 7 en attente.' }, { status: 503 });
+    return NextResponse.json({ forms: [], error: 'Migration de base de données en attente.' }, { status: 503 });
   }
 }
 

@@ -146,7 +146,7 @@ export async function GET() {
   } catch (error) {
     console.error('Campaign workspace load failed:', error instanceof Error ? error.message : 'unknown error');
     return NextResponse.json({
-      error: 'Impossible de charger les campagnes. Vérifiez que la migration Phase 4 est appliquée.',
+      error: 'Impossible de charger les campagnes. Vérifiez que les migrations de base de données sont appliquées.',
       storageAvailable: false,
     }, { status: 503 });
   }

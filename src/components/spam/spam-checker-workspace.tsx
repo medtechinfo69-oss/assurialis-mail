@@ -69,7 +69,7 @@ export function SpamCheckerWorkspace() {
     >
       <div className="page-heading">
         <div>
-          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 6 · SCORE ANTI-SPAM</div>
+          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> SCORE ANTI-SPAM</div>
           <h1>Vérifiez votre e-mail avant l’envoi.</h1>
           <p>Détectez les mots sensibles (FR/EN), liens à risque, défauts d’objet et problèmes SPF/DKIM/DMARC.</p>
         </div>
