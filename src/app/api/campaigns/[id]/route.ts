@@ -118,10 +118,34 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   const user = await requireUser();
   if (!user) return unauthorized();
   const { id } = await params;
-  const campaign = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true } });
+  const campaign = await prisma.campaign.findUnique({
+    where: { id },
+    select: { id: true, name: true, status: true, totalRecipients: true, sentCount: true },
+  });
   if (!campaign) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
-  if (campaign.status !== 'DRAFT') return NextResponse.json({ error: 'Seuls les brouillons peuvent être supprimés.' }, { status: 409 });
-  await prisma.campaign.delete({ where: { id } });
-  await prisma.activityLog.create({ data: { actor: user.email, action: 'campaign.deleted', entity: 'Campaign', entityId: id } });
-  return NextResponse.json({ ok: true });
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.campaign.delete({ where: { id } });
+      await tx.activityLog.create({
+        data: {
+          actor: user.email,
+          action: 'campaign.deleted',
+          entity: 'Campaign',
+          entityId: id,
+          metadata: {
+            name: campaign.name,
+            previousStatus: campaign.status,
+            totalRecipients: campaign.totalRecipients,
+            sentCount: campaign.sentCount,
+          },
+        },
+      });
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      return NextResponse.json({ error: 'Campagne introuvable ou déjà supprimée.' }, { status: 404 });
+    }
+    throw error;
+  }
+  return NextResponse.json({ ok: true, deletedId: id, previousStatus: campaign.status });
 }

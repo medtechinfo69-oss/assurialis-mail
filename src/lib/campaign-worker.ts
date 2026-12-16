@@ -140,7 +140,7 @@ async function completePrepareBatch(job: CampaignJob, contacts: ContactSnapshot[
 
 async function prepareCampaign(job: CampaignJob) {
   const campaign = await prisma.campaign.findUnique({ where: { id: job.campaignId } });
-  if (!campaign) throw new Error('Campagne introuvable.');
+  if (!campaign) return;
   if (campaign.status === 'CANCELLED' || campaign.status === 'COMPLETED' || campaign.status === 'FAILED') {
     await prisma.campaignJob.updateMany({ where: { id: job.id, status: 'PROCESSING' }, data: { status: 'CANCELLED', lockedAt: null, completedAt: new Date() } });
     return;
@@ -333,7 +333,7 @@ async function finishSendJob(job: CampaignJob, nextRunAt?: Date) {
 
 async function sendCampaignBatch(job: CampaignJob) {
   let campaign = await prisma.campaign.findUnique({ where: { id: job.campaignId } });
-  if (!campaign) throw new Error('Campagne introuvable.');
+  if (!campaign) return;
   if (campaign.status === 'PAUSED') {
     await prisma.campaignJob.updateMany({ where: { id: job.id, status: 'PROCESSING' }, data: { status: 'CANCELLED', lockedAt: null, completedAt: new Date() } });
     return;

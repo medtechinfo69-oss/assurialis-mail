@@ -249,7 +249,7 @@ export function describeActivityActionFr(action: string): string {
   const map: Record<string, string> = {
     'campaign.created': 'Brouillon de campagne créé',
     'campaign.updated': 'Campagne modifiée',
-    'campaign.deleted': 'Brouillon supprimé',
+    'campaign.deleted': 'Campagne supprimée',
     'campaign.scheduled': 'Campagne lancée / programmée',
     'campaign.paused': 'Campagne mise en pause',
     'campaign.resumed': 'Campagne reprise',

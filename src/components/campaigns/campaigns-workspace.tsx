@@ -177,6 +177,8 @@ export function CampaignsWorkspace() {
   const [confirmed, setConfirmed] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; status: string; totalRecipients: number; sentCount: number } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [sampleContact, setSampleContact] = useState<TemplateContact>(SAMPLE_CONTACT);
   const [previewMobile, setPreviewMobile] = useState(false);
   const { live, refresh: refreshLive } = useLive();
@@ -484,18 +486,97 @@ export function CampaignsWorkspace() {
     }
   }
 
-  async function deleteDraft(campaign: CampaignSummary) {
-    if (!window.confirm(`Supprimer le brouillon « ${campaign.name} » ?`)) return;
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deleting) setDeleteTarget(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteTarget, deleting]);
+
+  function requestDeleteCampaign(target: { id: string; name: string; status: string; totalRecipients: number; sentCount: number }) {
+    setDeleteTarget(target);
+  }
+
+  async function confirmDeleteCampaign() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
     try {
-      const response = await fetch(`/api/campaigns/${campaign.id}`, { method: 'DELETE' });
+      const response = await fetch(`/api/campaigns/${deleteTarget.id}`, { method: 'DELETE' });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Suppression impossible.');
+      const wasDraft = deleteTarget.status === 'DRAFT';
+      const deletedId = deleteTarget.id;
+      setDeleteTarget(null);
+      if (detail?.id === deletedId) {
+        setDetail(null);
+        setView('library');
+      }
+      if (editingId === deletedId) {
+        setEditingId(null);
+        setDraft(null);
+        setView('library');
+      }
       await loadWorkspace();
-      toast.success('Brouillon supprimé.');
+      void refreshLive();
+      toast.success(wasDraft ? 'Brouillon supprimé.' : 'Campagne supprimée définitivement.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Suppression impossible.');
+    } finally {
+      setDeleting(false);
     }
   }
+
+  const deleteModal = deleteTarget ? (
+    <div
+      className="campaign-modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !deleting) setDeleteTarget(null);
+      }}
+    >
+      <section className="campaign-launch-modal campaign-delete-modal card-surface" role="dialog" aria-modal="true" aria-labelledby="campaign-delete-title">
+        <button
+          type="button"
+          className="campaign-modal-close"
+          onClick={() => setDeleteTarget(null)}
+          disabled={deleting}
+          aria-label="Fermer"
+        >
+          <X size={17} />
+        </button>
+        <span className="campaign-modal-icon campaign-delete-modal-icon"><Trash2 size={19} /></span>
+        <span className="eyebrow" style={{ color: '#b9383d' }}>SUPPRESSION DÉFINITIVE</span>
+        <h2 id="campaign-delete-title">Supprimer cette campagne ?</h2>
+        <div className="campaign-launch-summary">
+          <strong>{deleteTarget.name}</strong>
+          <span>Statut actuel : {statusLabel(deleteTarget.status)}</span>
+          <small>
+            {deleteTarget.totalRecipients.toLocaleString('fr-FR')} destinataire{deleteTarget.totalRecipients > 1 ? 's' : ''} · {deleteTarget.sentCount.toLocaleString('fr-FR')} e-mail{deleteTarget.sentCount > 1 ? 's' : ''} accepté{deleteTarget.sentCount > 1 ? 's' : ''}
+          </small>
+        </div>
+        <div className="campaign-delete-warning">
+          <CircleAlert size={15} />
+          <span>
+            {['SCHEDULED', 'SENDING'].includes(deleteTarget.status)
+              ? 'Cette campagne est en cours ou programmée : sa suppression arrête immédiatement les envois restants et efface définitivement son historique.'
+              : deleteTarget.status === 'DRAFT'
+                ? 'Ce brouillon sera définitivement supprimé de votre espace.'
+                : 'La campagne, ses destinataires et toutes ses statistiques (ouvertures, clics, événements) seront définitivement effacés.'}
+          </span>
+        </div>
+        <div className="campaign-modal-actions">
+          <button type="button" className="button-secondary" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+            Annuler
+          </button>
+          <button type="button" className="campaign-danger-btn" onClick={() => void confirmDeleteCampaign()} disabled={deleting}>
+            {deleting ? <><LoaderCircle size={14} className="campaign-spin" /> Suppression…</> : <><Trash2 size={14} /> Supprimer définitivement</>}
+          </button>
+        </div>
+      </section>
+    </div>
+  ) : null;
 
   if (view === 'editor' && draft) {
     const previewContent = { subject: draft.subject || 'Objet de votre e-mail', preheader: draft.preheader, blocks: draft.blocks };
@@ -647,7 +728,7 @@ export function CampaignsWorkspace() {
     return (
       <div className="page-wrap campaigns-page campaign-detail-page">
         <div className="campaign-detail-top"><button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><a href={`/analytics?campaignId=${encodeURIComponent(detail.id)}`} className="button-secondary button-small"><BarChart3 size={13} /> Analyses détaillées</a><span className={`campaign-status campaign-status-${statusTone(statusVal)}`}>{statusLabel(statusVal)}</span></div></div>
-        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE {isLiveNow ? '· EN DIRECT' : ''}</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Rotation automatique SMTP'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{statusVal === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(statusVal) && <button type="button" className="campaign-cancel-action" disabled={actionBusy} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}</div></div>
+        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE {isLiveNow ? '· EN DIRECT' : ''}</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Rotation automatique SMTP'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{statusVal === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(statusVal) && <button type="button" className="campaign-cancel-action" disabled={actionBusy || deleting} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}<button type="button" className="campaign-cancel-action" disabled={actionBusy || deleting} onClick={() => requestDeleteCampaign({ id: detail.id, name: detail.name, status: statusVal, totalRecipients: totalRec, sentCount: sentVal })}><Trash2 size={14} /> Supprimer</button></div></div>
         {detail.lastError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{detail.lastError}</span></div>}
         {(isLiveNow || statusVal === 'PAUSED' || statusVal === 'COMPLETED') && totalRec > 0 && (
           <section className="dash-queue-panel card-surface" style={{ marginBottom: 16 }} aria-live="polite">
@@ -676,6 +757,7 @@ export function CampaignsWorkspace() {
         <div className="campaign-detail-grid"><section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">RÉSULTATS</span><h2>État des destinataires</h2></div><Users size={18} /></div><div className="campaign-status-breakdown">{[['PENDING', 'En attente'], ['SENDING', 'En cours'], ['SENT', 'Acceptés'], ['FAILED', 'Échecs'], ['SKIPPED', 'Exclus'], ['BOUNCED', 'Rebonds'], ['COMPLAINED', 'Plaintes'], ['UNSUBSCRIBED', 'Désinscrits']].map(([key, label]) => <div key={key}><span>{label}</span><strong className="live-tabular">{statusCounts[key]?.count ?? detail.deliveryStatuses?.[key] ?? 0}</strong></div>)}</div><p className="campaign-detail-note">Les ouvertures peuvent être comptées plusieurs fois par des relais d’images et ne sont pas une mesure parfaite de lecture. Le statut « accepté » signifie que le serveur SMTP a accepté le message, pas qu’il a atteint la boîte de réception.</p></section>
           <section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">PROGRAMMATION</span><h2>Historique de la file</h2></div><Clock3 size={18} /></div><div className="campaign-timeline"><div><span className="campaign-timeline-dot" /><div><strong>Audience prévue</strong><small>{formatDate(detail.snapshotAt ?? detail.createdAt)}</small></div><b>{totalRec.toLocaleString('fr-FR')}</b></div><div><span className="campaign-timeline-dot" /><div><strong>Envoi demandé</strong><small>{formatDate(detail.scheduledAt)}</small></div></div>{detail.jobs.slice(0, 4).map((job) => <div key={job.id}><span className={`campaign-timeline-dot ${job.status === 'FAILED' ? 'bad' : ''}`} /><div><strong>{job.kind === 'PREPARE' ? 'Préparation de l’audience' : 'Lot d’envoi'} · {statusLabel(job.status)}</strong><small>{formatDate(job.completedAt ?? job.runAt)}</small></div></div>)}</div></section></div>
         <section className="campaign-detail-card card-surface campaign-events-card"><div className="campaign-section-title"><div><span className="eyebrow text-teal">ACTIVITÉ</span><h2>Événements récents</h2></div><RefreshCw size={17} /></div>{detail.events.length ? <div className="campaign-events-list">{detail.events.map((event, index) => <div key={`${event.type}-${event.occurredAt}-${index}`}><span className={`campaign-event-icon event-${event.type.toLowerCase()}`}>{event.type === 'OPEN' ? <Eye size={13} /> : event.type === 'CLICK' ? <BarChart3 size={13} /> : event.type === 'BOUNCED' || event.type === 'COMPLAINED' ? <CircleAlert size={13} /> : <Check size={13} />}</span><div><strong>{event.type === 'OPEN' ? 'Ouverture observée' : event.type === 'CLICK' ? 'Clic suivi' : event.type === 'BOUNCED' ? 'Rebond reçu' : event.type === 'COMPLAINED' ? 'Plainte reçue' : event.type === 'UNSUBSCRIBED' ? 'Désinscription' : event.type === 'DELIVERED' ? 'Livraison signalée' : event.type === 'SENT' ? 'Accepté par SMTP' : event.type}</strong>{event.url && <small className="campaign-event-url">{event.url}</small>}</div><time>{formatDate(event.occurredAt)}</time></div>)}</div> : <div className="campaign-detail-empty"><Clock3 size={20} /><span>Aucun événement de suivi pour le moment.</span></div>}</section>
+        {deleteModal}
       </div>
     );
   }
@@ -700,10 +782,11 @@ export function CampaignsWorkspace() {
         const showBar = ['SCHEDULED', 'SENDING', 'PAUSED'].includes(st) && campaign.totalRecipients > 0;
         return <article className="campaign-row card-surface" key={campaign.id}>
         <div className="campaign-row-icon"><Mail size={18} /></div><div className="campaign-row-main"><div className="campaign-row-heading"><h2>{campaign.name}</h2><span className={`campaign-status campaign-status-${statusTone(st)}`}>{statusLabel(st)}</span>{rem > 0 && <span className="campaign-rem-pill live-tabular"><LiveNumber value={rem} /> restant{rem > 1 ? 's' : ''}</span>}</div><p>{campaign.subject || 'Objet à définir'} <span>·</span> {campaign.sender?.email || 'Rotation automatique SMTP'}</p>{showBar && <div className="dash-mini-track" style={{ margin: '7px 0 8px' }}><div className="dash-mini-fill" style={{ width: `${pct}%` }} /></div>}<div className="campaign-row-meta live-tabular"><span>{campaign.totalRecipients.toLocaleString('fr-FR')} destinataires</span><span><LiveNumber value={sent} /> acceptés</span><span><LiveNumber value={opens} /> ouvertures</span><span><LiveNumber value={clicks} /> clics</span>{campaign.scheduledAt && <span><CalendarClock size={12} /> {formatDate(campaign.scheduledAt)}</span>}</div>{campaign.lastError && <small className="campaign-row-error">{campaign.lastError}</small>}</div>
-        <div className="campaign-row-actions">{st === 'DRAFT' && <button type="button" className="button-primary button-small" onClick={() => void openCampaign(campaign, 'edit')}><Pencil size={13} /> Modifier</button>}<button type="button" className="button-secondary button-small" onClick={() => void openCampaign(campaign, 'detail')}><BarChart3 size={13} /> Suivi</button>{st === 'DRAFT' && <button type="button" className="campaign-delete-button" onClick={() => void deleteDraft(campaign)} title="Supprimer le brouillon" aria-label={`Supprimer ${campaign.name}`}><Trash2 size={14} /></button>}{['SCHEDULED', 'SENDING'].includes(st) && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'pause')} title="Mettre en pause" aria-label="Mettre en pause"><Pause size={14} /></button>}{st === 'PAUSED' && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'resume')} title="Reprendre" aria-label="Reprendre"><Play size={14} /></button>}</div>
+        <div className="campaign-row-actions">{st === 'DRAFT' && <button type="button" className="button-primary button-small" onClick={() => void openCampaign(campaign, 'edit')}><Pencil size={13} /> Modifier</button>}<button type="button" className="button-secondary button-small" onClick={() => void openCampaign(campaign, 'detail')}><BarChart3 size={13} /> Suivi</button><button type="button" className="campaign-delete-button" disabled={deleting} onClick={() => requestDeleteCampaign({ id: campaign.id, name: campaign.name, status: st, totalRecipients: campaign.totalRecipients, sentCount: sent })} title={st === 'DRAFT' ? 'Supprimer le brouillon' : 'Supprimer la campagne'} aria-label={`Supprimer ${campaign.name}`}><Trash2 size={14} /></button>{['SCHEDULED', 'SENDING'].includes(st) && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'pause')} title="Mettre en pause" aria-label="Mettre en pause"><Pause size={14} /></button>}{st === 'PAUSED' && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'resume')} title="Reprendre" aria-label="Reprendre"><Play size={14} /></button>}</div>
       </article>;
       })}</div> : <div className="campaign-empty card-surface"><span><Send size={23} /></span><h2>{data?.campaigns.length ? 'Aucune campagne correspondante' : 'Votre première campagne commence ici'}</h2><p>{data?.campaigns.length ? 'Modifiez les filtres ou la recherche.' : 'Choisissez un modèle et une audience. Aucun domaine requis : envoyez immédiatement depuis un ou plusieurs comptes SMTP.'}</p>{data?.campaigns.length ? <button type="button" className="button-secondary button-small" onClick={() => { setQuery(''); setFilterStatus('ALL'); }}>Effacer les filtres</button> : <button type="button" className="button-primary" onClick={startNew}><Plus size={15} /> Créer une campagne</button>}</div>}
       {data?.warmup?.enabled && <p className="campaign-warmup-note"><ShieldCheck size={14} /> Le warm-up est activé : plafond horaire actuel {data.warmup.hourlyLimit.toLocaleString('fr-FR')} envoi(s). Les plafonds sont réservés atomiquement avant chaque tentative SMTP.</p>}
+      {deleteModal}
     </div>
   );
 }
