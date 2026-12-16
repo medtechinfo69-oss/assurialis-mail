@@ -20,23 +20,19 @@ import {
 import { toast } from 'sonner';
 import { ContactDialog } from '@/components/contacts/contact-dialog';
 import { ListDialog } from '@/components/contacts/list-dialog';
-function contactDisplayName(contact: ContactView) {
-  const full = [contact.prenom, contact.nom].filter(Boolean).join(" ").trim();
-  return full || contact.email.split("@")[0] || contact.email;
-}
-
-function statusLabel(status: ContactView["status"]) {
-  if (status === "ACTIVE") return "Actif";
-  if (status === "UNSUBSCRIBED") return "Désabonné";
-  if (status === "BOUNCED") return "En rebond";
-  return "Plainte";
-}
 import type { ContactListView, ContactView } from '@/types/contact';
 
-type Stats = { total: number; active: number; unsubscribed: number; bounced: number; complained: number; flagged: number };
-type SegmentView = { id: string; name: string; filters: { status?: string; tag?: string; listId?: string; q?: string; role?: boolean } };
+function contactDisplayName(contact: ContactView) {
+  const full = [contact.prenom, contact.nom].filter(Boolean).join(' ').trim();
+  return full || contact.email.split('@')[0] || contact.email;
+}
 
-const emptyStats: Stats = { total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0, flagged: 0 };
+function statusLabel(status: ContactView['status']) {
+  if (status === 'ACTIVE') return 'Actif';
+  if (status === 'UNSUBSCRIBED') return 'Désabonné';
+  if (status === 'BOUNCED') return 'En rebond';
+  return 'Plainte';
+}
 
 function contactInitials(contact: ContactView) {
   const full = contactDisplayName(contact);
@@ -48,13 +44,20 @@ function contactInitials(contact: ContactView) {
     .join('') || 'C';
 }
 
+type Stats = { total: number; active: number; unsubscribed: number; bounced: number; complained: number; flagged: number };
+type SegmentView = { id: string; name: string; filters: { status?: string; tag?: string; listId?: string; q?: string; role?: boolean } };
+
+const emptyStats: Stats = { total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0, flagged: 0 };
+
 export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {}) {
   const [contacts, setContacts] = useState<ContactView[]>([]);
   const [lists, setLists] = useState<ContactListView[]>([]);
   const [segments, setSegments] = useState<SegmentView[]>([]);
+  const [allTags, setAllTags] = useState<string[]>([]);
   const [stats, setStats] = useState<Stats>(emptyStats);
   const [selected, setSelected] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [pages, setPages] = useState(1);
@@ -70,15 +73,17 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
   const [listDialogOpen, setListDialogOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const hasLoadedOnceRef = useRef(false);
 
-  // Instant debounced live search (250ms)
+  // Instant debounced live search (220ms) — avoids unnecessary requests while typing
   useEffect(() => {
+    if (queryInput.trim() === query) return;
     const timer = window.setTimeout(() => {
       setQuery(queryInput.trim());
       setPage(1);
-    }, 250);
+    }, 220);
     return () => window.clearTimeout(timer);
-  }, [queryInput]);
+  }, [query, queryInput]);
 
   const params = useMemo(() => {
     const search = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
@@ -90,55 +95,63 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
     return search;
   }, [listId, page, pageSize, query, roleOnly, status, tag]);
 
-  const loadMeta = useCallback(async () => {
-    const [statsRes, listsRes, segmentsRes] = await Promise.all([
-      fetch('/api/contacts/stats', { cache: 'no-store' }),
-      fetch('/api/contact-lists', { cache: 'no-store' }),
-      fetch('/api/contact-segments', { cache: 'no-store' }),
-    ]);
-    if (statsRes.ok) setStats(await statsRes.json());
-    if (listsRes.ok) setLists((await listsRes.json()).lists ?? []);
-    if (segmentsRes.ok) setSegments((await segmentsRes.json()).segments ?? []);
+  const applyMeta = useCallback((meta?: { stats?: Stats; lists?: ContactListView[]; segments?: SegmentView[]; allTags?: string[] }) => {
+    if (!meta) return;
+    if (meta.stats) setStats(meta.stats);
+    if (meta.lists) setLists(meta.lists);
+    if (meta.segments) setSegments(meta.segments);
+    if (meta.allTags) setAllTags(meta.allTags);
   }, []);
 
-  const loadContacts = useCallback(async () => {
+  const loadContacts = useCallback(async (withMeta = false) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setLoading(true);
+    if (hasLoadedOnceRef.current) setRefreshing(true);
+    else setInitialLoading(true);
     try {
-      const response = await fetch(`/api/contacts?${params.toString()}`, {
+      const url = new URLSearchParams(params);
+      if (withMeta || !hasLoadedOnceRef.current) url.set('includeMeta', '1');
+      const response = await fetch(`/api/contacts?${url.toString()}`, {
         cache: 'no-store',
         signal: controller.signal,
       });
       if (!response.ok) {
         toast.error('Impossible de charger les contacts.');
-        setLoading(false);
         return;
       }
       const data = await response.json();
       setContacts(data.contacts ?? []);
       setPages(data.pagination?.pages ?? 1);
       setTotal(data.pagination?.total ?? 0);
+      applyMeta(data.meta);
       setSelected([]);
-      setLoading(false);
+      hasLoadedOnceRef.current = true;
     } catch (error) {
       if ((error as { name?: string }).name !== 'AbortError') {
         toast.error('Erreur réseau lors du chargement des contacts.');
-        setLoading(false);
+      }
+    } finally {
+      if (abortRef.current === controller) {
+        setInitialLoading(false);
+        setRefreshing(false);
       }
     }
-  }, [params]);
+  }, [applyMeta, params]);
 
-  useEffect(() => { loadMeta().catch(() => {}); }, [loadMeta]);
-  useEffect(() => { loadContacts().catch(() => {}); }, [loadContacts]);
+  useEffect(() => {
+    loadContacts(!hasLoadedOnceRef.current).catch(() => {});
+  }, [loadContacts]);
 
-  const allTags = useMemo(
-    () => Array.from(new Set(contacts.flatMap((contact) => contact.tags.map((item) => item.name)))).sort(),
-    [contacts],
-  );
+  const availableTags = useMemo(() => {
+    if (allTags.length > 0) return allTags;
+    return Array.from(new Set(contacts.flatMap((c) => c.tags.map((item) => item.name)))).sort();
+  }, [allTags, contacts]);
+
   const allChecked = contacts.length > 0 && selected.length === contacts.length;
   const activeFilters = Boolean(query || status || tag || listId || roleOnly);
+  const startIndex = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endIndex = Math.min(total, page * pageSize);
 
   function resetFilters() {
     setQueryInput('');
@@ -181,16 +194,24 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) { toast.error(data.error ?? 'Impossible d’enregistrer le segment.'); return; }
     toast.success('Segment enregistré');
-    loadMeta();
+    loadContacts(true);
   }
 
   async function deleteContact(contact: ContactView) {
     if (!window.confirm(`Supprimer définitivement ${contact.email} ?`)) return;
+    // Optimistic UI removal for instant feedback
+    const prev = contacts;
+    setContacts((curr) => curr.filter((c) => c.id !== contact.id));
+    setTotal((t) => Math.max(0, t - 1));
     const response = await fetch(`/api/contacts/${contact.id}`, { method: 'DELETE' });
-    if (!response.ok) { toast.error('La suppression a échoué.'); return; }
+    if (!response.ok) {
+      setContacts(prev);
+      setTotal((t) => t + 1);
+      toast.error('La suppression a échoué.');
+      return;
+    }
     toast.success('Contact supprimé');
-    loadContacts();
-    loadMeta();
+    loadContacts(true);
   }
 
   async function bulkAction(action: 'tag' | 'unsubscribe' | 'activate' | 'delete') {
@@ -217,8 +238,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
           ? `${selected.length} contact(s) désabonné(s)`
           : 'Mise à jour effectuée',
     );
-    loadContacts();
-    loadMeta();
+    loadContacts(true);
   }
 
   function exportCsv() {
@@ -233,11 +253,11 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
 
   return (
     <div className="workspace-stack contacts-workspace">
-      <section className="page-hero">
-        <div>
+      <header className="page-hero">
+        <div className="page-hero-copy">
           <span className="eyebrow text-teal">BASE AUDIENCE · RGPD</span>
           <h1>Contacts</h1>
-          <p>Visualisez, modifiez, organisez et segmentez facilement l’ensemble de vos contacts clients et prospects.</p>
+          <p>Visualisez, modifiez, organisez et segmentez facilement vos clients et prospects.</p>
         </div>
         <div className="hero-actions">
           <button className="button-secondary" type="button" onClick={exportCsv}>
@@ -253,7 +273,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
             <UserPlus size={15} /> Ajouter un contact
           </button>
         </div>
-      </section>
+      </header>
 
       <section className="contacts-kpi-strip" aria-label="Résumé des contacts">
         <button type="button" className={`contacts-kpi-card ${!status && !roleOnly ? 'is-active' : ''}`} onClick={() => { setStatus(''); setRoleOnly(false); setPage(1); }}>
@@ -285,11 +305,11 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
       <section className="toolbar-card">
         <div className="contacts-search-bar">
           <div className="search-input-wrap">
-            <Search size={17} />
+            <Search size={17} aria-hidden="true" />
             <input
               value={queryInput}
               onChange={(event) => setQueryInput(event.target.value)}
-              placeholder="Rechercher instantanément par nom, prénom ou e-mail…"
+              placeholder="Rechercher par nom, prénom ou e-mail…"
               aria-label="Rechercher un contact"
             />
             {queryInput && (
@@ -299,7 +319,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                 onClick={() => { setQueryInput(''); setQuery(''); setPage(1); }}
                 aria-label="Effacer la recherche"
               >
-                <X size={15} />
+                <X size={14} />
               </button>
             )}
           </div>
@@ -312,11 +332,15 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
           </select>
           <select value={listId} onChange={(event) => { setListId(event.target.value); setPage(1); }} aria-label="Filtrer par liste">
             <option value="">Toutes les listes</option>
-            {lists.map((list) => <option key={list.id} value={list.id}>{list.name} ({list.contactCount ?? 0})</option>)}
+            {lists.map((list) => (
+              <option key={list.id} value={list.id}>
+                {list.name} ({list.contactCount ?? 0})
+              </option>
+            ))}
           </select>
           <select value={tag} onChange={(event) => { setTag(event.target.value); setPage(1); }} aria-label="Filtrer par tag">
             <option value="">Tous les tags</option>
-            {allTags.map((item) => <option key={item} value={item}>{item}</option>)}
+            {availableTags.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
           {activeFilters && (
             <button className="button-subtle" type="button" onClick={resetFilters}>
@@ -344,7 +368,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
 
       {selected.length > 0 && (
         <section className="bulk-bar" aria-live="polite">
-          <div>
+          <div className="bulk-count">
             <strong>{selected.length}</strong> contact{selected.length > 1 ? 's' : ''} sélectionné{selected.length > 1 ? 's' : ''}
           </div>
           <div className="bulk-actions">
@@ -367,21 +391,22 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
       <section className="card-surface table-card">
         <div className="contacts-table-meta">
           <div className="contacts-result-count">
-            <strong>{total.toLocaleString('fr-FR')}</strong> contact{total > 1 ? 's' : ''} trouvé{total > 1 ? 's' : ''}
-            {loading && <span className="contacts-loading-pill">Actualisation…</span>}
+            <strong>{total.toLocaleString('fr-FR')}</strong> contact{total > 1 ? 's' : ''}
+            {total > 0 && <span className="contacts-range-text">· affichage {startIndex}–{endIndex}</span>}
+            {refreshing && <span className="contacts-loading-pill">Actualisation…</span>}
           </div>
           <label className="contacts-pagesize">
-            <span>Afficher</span>
+            <span>Par page</span>
             <select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
-              <option value={20}>20 / page</option>
-              <option value={50}>50 / page</option>
-              <option value={100}>100 / page</option>
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
             </select>
           </label>
         </div>
 
         <div className="table-scroll">
-          <table className="contacts-table">
+          <table className={`contacts-table ${refreshing ? 'is-refreshing' : ''}`}>
             <thead>
               <tr>
                 <th className="check-col">
@@ -392,18 +417,18 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                     onChange={(event) => setSelected(event.target.checked ? contacts.map((item) => item.id) : [])}
                   />
                 </th>
-                <th>Contact</th>
-                <th>Statut</th>
-                <th>Listes</th>
-                <th>Tags</th>
-                <th>Consentement</th>
-                <th>Engagement</th>
+                <th className="col-contact">Contact</th>
+                <th className="col-status">Statut</th>
+                <th className="col-lists">Listes</th>
+                <th className="col-tags">Tags</th>
+                <th className="col-consent">Consentement</th>
+                <th className="col-engagement">Engagement</th>
                 <th className="actions-col">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {loading && contacts.length === 0 ? (
-                Array.from({ length: 6 }).map((_, index) => (
+              {initialLoading ? (
+                Array.from({ length: 5 }).map((_, index) => (
                   <tr key={index}>
                     <td colSpan={8}><div className="skeleton-row" /></td>
                   </tr>
@@ -412,7 +437,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                 <tr>
                   <td colSpan={8}>
                     <div className="empty-state">
-                      <div className="empty-icon"><Users size={26} /></div>
+                      <div className="empty-icon"><Users size={28} /></div>
                       <h2>{activeFilters ? 'Aucun contact ne correspond' : 'Votre base est vide pour le moment'}</h2>
                       <p>
                         {activeFilters
@@ -437,6 +462,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                   const fullName = contactDisplayName(contact);
                   const visibleTags = contact.tags.slice(0, 3);
                   const hiddenTagsCount = Math.max(0, contact.tags.length - visibleTags.length);
+                  const contactLists = contact.lists ?? [];
                   return (
                     <tr key={contact.id} className={selected.includes(contact.id) ? 'is-selected' : ''}>
                       <td className="check-col">
@@ -451,40 +477,41 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                           }
                         />
                       </td>
-                      <td>
+                      <td className="col-contact">
                         <button
                           type="button"
                           className="contact-cell-btn"
                           onClick={() => { setEditing(contact); setDialogOpen(true); }}
                           title="Cliquer pour modifier ce contact"
                         >
-                          <div className="contact-avatar">{contactInitials(contact)}</div>
-                          <div className="contact-identity">
+                          <span className="contact-avatar">{contactInitials(contact)}</span>
+                          <span className="contact-identity">
                             <strong>{fullName}</strong>
                             <span>{contact.email}</span>
-                            {contact.isRoleAddress && <em className="role-flag">Adresse générique</em>}
-                          </div>
+                            {contact.isRoleAddress && <em className="role-flag">Générique</em>}
+                          </span>
                         </button>
                       </td>
-                      <td>
+                      <td className="col-status">
                         <span className={`status-pill status-${contact.status.toLowerCase()}`}>
+                          <span className="status-dot" />
                           {statusLabel(contact.status)}
                         </span>
                       </td>
-                      <td>
+                      <td className="col-lists">
                         <div className="tag-list">
-                          {(contact.lists?.length ?? 0) > 0 ? (
-                            (contact.lists ?? []).map((item) => (
+                          {contactLists.length > 0 ? (
+                            contactLists.map((item) => (
                               <span key={item.id} className="list-pill">{item.name}</span>
                             ))
                           ) : (
-                            <span className="muted-dash">Aucune liste</span>
+                            <span className="muted-dash">Aucune</span>
                           )}
                         </div>
                       </td>
-                      <td>
+                      <td className="col-tags">
                         <div className="tag-list">
-                          {visibleTags.length ? (
+                          {visibleTags.length > 0 ? (
                             visibleTags.map((item) => (
                               <span key={item.id} className="tag-chip">{item.name}</span>
                             ))
@@ -492,16 +519,13 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                             <span className="muted-dash">—</span>
                           )}
                           {hiddenTagsCount > 0 && (
-                            <span
-                              className="tag-more"
-                              title={contact.tags.slice(3).map((t) => t.name).join(', ')}
-                            >
+                            <span className="tag-more" title={contact.tags.slice(3).map((t) => t.name).join(', ')}>
                               +{hiddenTagsCount}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="consent-cell">
+                      <td className="col-consent consent-cell">
                         <strong>{contact.consentSource || 'Non renseigné'}</strong>
                         <span>
                           {contact.consentAt
@@ -509,9 +533,9 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                             : 'Date manquante'}
                         </span>
                       </td>
-                      <td>
+                      <td className="col-engagement">
                         <div className="engagement-meter">
-                          <div className="engagement-bar">
+                          <div className="engagement-bar" aria-hidden="true">
                             <span style={{ width: `${Math.min(100, Math.max(0, contact.engagementScore))}%` }} />
                           </div>
                           <strong>{contact.engagementScore}/100</strong>
@@ -525,7 +549,7 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
                             onClick={() => { setEditing(contact); setDialogOpen(true); }}
                             title={`Modifier ${contact.email}`}
                           >
-                            <Pencil size={14} /> Modifier
+                            <Pencil size={13} /> Modifier
                           </button>
                           <button
                             type="button"
@@ -548,25 +572,25 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
 
         <footer className="table-footer">
           <span>
-            {total === 0 ? 'Aucun résultat' : `Page ${page} sur ${pages} · ${total.toLocaleString('fr-FR')} contacts au total`}
+            {total === 0 ? 'Aucun résultat' : `Page ${page} sur ${pages} · ${total.toLocaleString('fr-FR')} contact${total > 1 ? 's' : ''} au total`}
           </span>
           <div className="pagination">
             <button type="button" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
-              <ChevronLeft size={16} /> Précédent
+              <ChevronLeft size={15} /> Précédent
             </button>
             <span className="pagination-current">{page} / {pages}</span>
             <button type="button" disabled={page >= pages} onClick={() => setPage((value) => Math.min(pages, value + 1))}>
-              Suivant <ChevronRight size={16} />
+              Suivant <ChevronRight size={15} />
             </button>
           </div>
         </footer>
       </section>
 
       <section className="callout-card">
-        <div className="callout-icon"><Sparkles size={19} /></div>
-        <div>
+        <div className="callout-card-icon"><Sparkles size={20} /></div>
+        <div className="callout-card-body">
           <strong>Conseil de délivrabilité</strong>
-          <p>Utilisez les filtres et tags pour cibler vos clients les plus actifs : vous pouvez aussi les exporter ou les sélectionner directement dans vos campagnes et dans le Testeur anti-spam.</p>
+          <p>Utilisez les filtres et les tags pour cibler vos clients actifs avant chaque envoi ou test anti-spam.</p>
         </div>
         <Link href="/campaigns" className="button-secondary">Créer une campagne</Link>
       </section>
@@ -576,13 +600,13 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
           contact={editing}
           lists={lists}
           onClose={() => { setDialogOpen(false); setEditing(null); }}
-          onSaved={() => { loadContacts(); loadMeta(); }}
+          onSaved={() => { loadContacts(true); }}
         />
       )}
       {listDialogOpen && (
         <ListDialog
           onClose={() => setListDialogOpen(false)}
-          onCreated={loadMeta}
+          onCreated={() => { loadContacts(true); }}
         />
       )}
     </div>

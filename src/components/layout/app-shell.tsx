@@ -45,7 +45,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
           const Icon = item.icon;
           const isActive = active?.href === item.href;
           return (
-            <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={cn('nav-link', isActive && 'nav-link-active')}>
+            <Link key={item.href} href={item.href} prefetch={true} onClick={() => setMobileOpen(false)} className={cn('nav-link', isActive && 'nav-link-active')}>
               <Icon size={19} strokeWidth={isActive ? 2.3 : 2} />
               <span>{item.label}</span>
             </Link>

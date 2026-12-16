@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { CONTACT_STATUSES, isRoleAddress, isValidEmail, normalizeEmail } from '@/lib/contacts';
 import { errorResponse, requireUser, unauthorized } from '@/lib/api';
 
+export const dynamic = 'force-dynamic';
+
 const contactInput = z.object({
   email: z.string().trim().email().max(320),
   nom: z.string().trim().max(120).default(''),
@@ -44,17 +46,72 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const page = Math.max(1, Number(params.get('page') ?? '1') || 1);
   const pageSize = Math.min(100, Math.max(10, Number(params.get('pageSize') ?? '20') || 20));
+  const includeMeta = params.get('includeMeta') === '1';
   const where = makeWhere(params);
-  const [total, contacts] = await prisma.$transaction([
+
+  const listQuery = Promise.all([
     prisma.contact.count({ where }),
     prisma.contact.findMany({
       where,
       orderBy: [{ createdAt: 'desc' }, { email: 'asc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
-      include: { tags: { include: { tag: true } }, lists: { include: { list: true } } },
+      select: {
+        id: true,
+        email: true,
+        nom: true,
+        prenom: true,
+        status: true,
+        consentSource: true,
+        consentAt: true,
+        engagementScore: true,
+        isRoleAddress: true,
+        mxStatus: true,
+        createdAt: true,
+        updatedAt: true,
+        tags: { select: { tag: { select: { id: true, name: true, color: true } } } },
+        lists: { select: { list: { select: { id: true, name: true } } } },
+      },
     }),
   ]);
+
+  if (!includeMeta) {
+    const [total, contacts] = await listQuery;
+    return NextResponse.json({
+      contacts: contacts.map((contact) => ({
+        ...contact,
+        tags: contact.tags.map(({ tag }) => tag),
+        lists: contact.lists.map(({ list }) => list),
+      })),
+      pagination: { page, pageSize, total, pages: Math.max(1, Math.ceil(total / pageSize)) },
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
+
+  const [[total, contacts], statusRows, flagged, lists, segments, tags] = await Promise.all([
+    listQuery,
+    prisma.contact.groupBy({ by: ['status'], _count: { _all: true } }),
+    prisma.contact.count({ where: { isRoleAddress: true } }),
+    prisma.contactList.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, description: true, _count: { select: { members: true } } },
+    }),
+    prisma.contactSegment.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, filters: true },
+    }),
+    prisma.tag.findMany({
+      orderBy: { name: 'asc' },
+      select: { name: true },
+    }),
+  ]);
+
+  const counts: Record<string, number> = {};
+  let allTotal = 0;
+  for (const row of statusRows) {
+    counts[row.status] = row._count._all;
+    allTotal += row._count._all;
+  }
+
   return NextResponse.json({
     contacts: contacts.map((contact) => ({
       ...contact,
@@ -62,7 +119,20 @@ export async function GET(request: NextRequest) {
       lists: contact.lists.map(({ list }) => list),
     })),
     pagination: { page, pageSize, total, pages: Math.max(1, Math.ceil(total / pageSize)) },
-  });
+    meta: {
+      stats: {
+        total: allTotal,
+        active: counts.ACTIVE ?? 0,
+        unsubscribed: counts.UNSUBSCRIBED ?? 0,
+        bounced: counts.BOUNCED ?? 0,
+        complained: counts.COMPLAINED ?? 0,
+        flagged,
+      },
+      lists: lists.map(({ _count, ...list }) => ({ ...list, contactCount: _count.members })),
+      segments,
+      allTags: tags.map((t) => t.name),
+    },
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function POST(request: NextRequest) {
@@ -76,9 +146,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Pour un contact actif, indiquez la source et la date du consentement.' }, { status: 422 });
     }
     const contact = await prisma.$transaction(async (tx) => {
-      const tags = await Promise.all(Array.from(new Set(body.tagNames.map((tag) => tag.trim()).filter(Boolean))).map((name) =>
-        tx.tag.upsert({ where: { name }, update: {}, create: { name } }),
-      ));
+      const tags = await Promise.all(
+        Array.from(new Set(body.tagNames.map((tag) => tag.trim()).filter(Boolean))).map((name) =>
+          tx.tag.upsert({ where: { name }, update: {}, create: { name } }),
+        ),
+      );
       return tx.contact.create({
         data: {
           email,
