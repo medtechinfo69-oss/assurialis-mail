@@ -61,7 +61,18 @@ export default function LoginPage() {
             <div className="field-label-row"><label className="field-label" htmlFor="password">Mot de passe</label><span className="field-hint">Accès administrateur</span></div>
             <div className="password-field">
               <input id="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" placeholder="Votre mot de passe" value={password} onChange={(event) => setPassword(event.target.value)} required />
-              <button type="button" className="icon-ghost" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+              <button
+                type="button"
+                className={`icon-ghost password-toggle${showPassword ? ' is-active' : ''}`}
+                onClick={() => setShowPassword((value) => !value)}
+                onMouseDown={(event) => event.preventDefault()}
+                aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                aria-pressed={showPassword}
+                aria-controls="password"
+                title={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+              >
+                {showPassword ? <EyeOff size={18} strokeWidth={2} aria-hidden="true" /> : <Eye size={18} strokeWidth={2} aria-hidden="true" />}
+              </button>
             </div>
             <button className="button-primary login-submit" disabled={loading} type="submit">
               {loading ? 'Vérification…' : 'Se connecter'} <ArrowRight size={17} />

@@ -46,10 +46,17 @@ button:disabled { cursor:not-allowed; opacity:.6; }
 .login-form input::placeholder, .contact-form input::placeholder, .form-field input::placeholder { color:#aab5c3; }
 .login-form input:focus, .contact-form input:focus, .contact-form select:focus, .contact-form textarea:focus, .form-field input:focus, .form-field select:focus, .form-field textarea:focus { border-color:#5bc4ca; box-shadow:0 0 0 3px rgba(15,163,177,.1); }
 .password-field { position:relative; margin-bottom:19px; }
-.password-field input { padding-right:44px; }
-.password-field .icon-ghost { position:absolute; right:5px; top:4px; }
-.icon-ghost { width:35px; height:35px; display:inline-flex; align-items:center; justify-content:center; border:0; border-radius:8px; color:#8b99aa; background:transparent; }
+.password-field input { padding-right:48px; }
+.password-field input::-ms-reveal, .password-field input::-ms-clear { display:none; }
+.password-field .icon-ghost { position:absolute; right:5px; top:50%; transform:translateY(-50%); z-index:2; }
+.icon-ghost { width:35px; height:35px; display:inline-flex; align-items:center; justify-content:center; border:0; border-radius:8px; color:#526680; background:transparent; transition:color .16s, background .16s, border-color .16s, box-shadow .16s; }
 .icon-ghost:hover { color:var(--navy); background:#f2f5f9; }
+.password-toggle { width:34px; height:34px; color:#334e68; background:#f1f5f9; border:1px solid #d5e0ec; border-radius:8px; }
+.password-toggle:hover { color:var(--navy); background:#e6eef6; border-color:#b7cade; }
+.password-toggle.is-active { color:#0a7984; background:#e6f7f8; border-color:#9ed9de; }
+.password-toggle.is-active:hover { color:#086670; background:#d7f2f4; border-color:#7bc8cf; }
+.password-toggle:focus-visible { outline:none; border-color:#5bc4ca; box-shadow:0 0 0 3px rgba(15,163,177,.18); }
+.password-toggle svg { flex:0 0 auto; pointer-events:none; }
 .login-submit { width:100%; margin-top:24px; height:48px!important; justify-content:center; }
 .login-secure-note { display:flex; justify-content:center; align-items:center; gap:7px; margin-top:20px; color:#8290a2; font-size:11px; }
 .login-right-bottom { width:min(100%,440px); display:flex; justify-content:space-between; gap:14px; color:#9aa6b4; font-size:11px; }
