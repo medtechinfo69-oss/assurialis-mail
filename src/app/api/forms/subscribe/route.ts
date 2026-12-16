@@ -47,24 +47,45 @@ export async function POST(request: NextRequest) {
   }
 
   const now = new Date();
-  const contact = await prisma.contact.upsert({
-    where: { email },
-    create: {
+  const recentDup = await prisma.signupSubmission.findFirst({
+    where: {
+      formId: form.id,
       email,
-      prenom,
-      nom,
-      status: 'ACTIVE',
-      consentSource: `formulaire:${form.slug}`,
-      consentAt: now,
-      isRoleAddress: isRoleAddress(email),
+      createdAt: { gte: new Date(now.getTime() - 30_000) },
     },
-    update: {
-      ...(prenom ? { prenom } : {}),
-      ...(nom ? { nom } : {}),
-      consentSource: `formulaire:${form.slug}`,
-      consentAt: now,
-    },
+    select: { id: true },
   });
+  if (recentDup) {
+    if (!isJson) {
+      return NextResponse.redirect(new URL(`/forms/${encodeURIComponent(form.slug)}?ok=1`, request.url), { status: 303 });
+    }
+    return NextResponse.json({ ok: true, duplicate: true, message: form.successMessage });
+  }
+
+  const existing = await prisma.contact.findUnique({ where: { email }, select: { id: true, status: true } });
+  const contact = existing
+    ? await prisma.contact.update({
+        where: { id: existing.id },
+        data: {
+          ...(prenom ? { prenom } : {}),
+          ...(nom ? { nom } : {}),
+          // Never silently overwrite consent proof of unsubscribed/complained contacts.
+          ...(existing.status === 'ACTIVE'
+            ? { consentSource: `formulaire:${form.slug}`, consentAt: now }
+            : {}),
+        },
+      })
+    : await prisma.contact.create({
+        data: {
+          email,
+          prenom,
+          nom,
+          status: 'ACTIVE',
+          consentSource: `formulaire:${form.slug}`,
+          consentAt: now,
+          isRoleAddress: isRoleAddress(email),
+        },
+      });
 
   if (form.listId) {
     await prisma.contactListMember.upsert({

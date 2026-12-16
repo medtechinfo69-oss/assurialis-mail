@@ -22,6 +22,8 @@ import {
   Mail,
   MailPlus,
   Pencil,
+  Check,
+  Globe,
   Plus,
   RefreshCw,
   Send,
@@ -35,6 +37,26 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SafeSmtpAccount, SmtpPreset, SmtpPresetKey } from '@/lib/email/smtp-accounts';
+
+type IpCheckResponse = {
+  checkedAt: string;
+  serverRegion: string;
+  outboundIp: string | null;
+  ipSource: string | null;
+  envSmtpHost: string | null;
+  envFromEmail: string | null;
+  activeRelays: Array<{
+    id: string;
+    label: string;
+    fromEmail: string;
+    host: string;
+    port: number;
+    preset: string;
+    senderIpOwner: string;
+  }>;
+  vpnSupportedOnServerless: boolean;
+  note: string;
+};
 
 type EnvStatus = {
   provider: string;
@@ -257,7 +279,23 @@ export function SettingsWorkspace() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showAdminPw, setShowAdminPw] = useState(false);
   const [savingAdmin, setSavingAdmin] = useState(false);
+  const [ipCheck, setIpCheck] = useState<IpCheckResponse | null>(null);
+  const [checkingIp, setCheckingIp] = useState(false);
   const { live } = useLive();
+
+  const checkServerIp = useCallback(async () => {
+    setCheckingIp(true);
+    try {
+      const res = await fetch('/api/settings/ip-check', { cache: 'no-store' });
+      const json = (await res.json().catch(() => ({}))) as IpCheckResponse & { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Vérification IP impossible.');
+      setIpCheck(json);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erreur lors du diagnostic IP.');
+    } finally {
+      setCheckingIp(false);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -446,13 +484,19 @@ export function SettingsWorkspace() {
       toast.error('Les deux nouveaux mots de passe ne correspondent pas.');
       return;
     }
+    const emailChanged = adminProfile ? adminEmail.trim().toLowerCase() !== adminProfile.email.toLowerCase() : false;
+    const passwordChanged = Boolean(newPassword.trim());
+    if ((emailChanged || passwordChanged) && !currentPassword) {
+      toast.error('Entrez votre mot de passe actuel pour modifier l’e-mail ou le mot de passe.');
+      return;
+    }
     setSavingAdmin(true);
     try {
       const res = await fetch('/api/settings/account', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          currentPassword,
+          currentPassword: currentPassword || '',
           name: adminName,
           email: adminEmail,
           newPassword: newPassword || '',
@@ -467,8 +511,9 @@ export function SettingsWorkspace() {
         toast.success('Identifiants mis à jour ! Reconnectez-vous avec votre nouvel e-mail / mot de passe.');
         setTimeout(() => { void signOut({ callbackUrl: '/login' }); }, 1400);
       } else {
-        toast.success('Profil administrateur mis à jour.');
+        toast.success('Nom d’utilisateur mis à jour !');
         await load();
+        router.refresh();
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Erreur lors de la mise à jour.');
@@ -656,13 +701,6 @@ export function SettingsWorkspace() {
           </button>
         </div>
 
-        <div className="settings-ip-note">
-          <ShieldCheck size={16} />
-          <div>
-            <strong>Changer d’adresse IP d’envoi (VPN vs relais SMTP) :</strong> un VPN personnel ne change pas l’IP de Gmail SMTP (et Vercel serverless ne supporte pas de tunnel VPN OS). Pour envoyer depuis une autre IP propre, ajoutez un relais SMTP dédié ici (ex. <strong>Brevo gratuit</strong> — 300 e-mails/j sur IP mutualisée distincte, ou <strong>Amazon SES IP dédiée</strong> pour une IP réservée).
-          </div>
-        </div>
-
         {data?.error && (
           <div className="campaign-error-banner">
             <AlertTriangle size={15} />
@@ -746,14 +784,116 @@ export function SettingsWorkspace() {
         )}
       </section>
 
-      {/* Admin Login Email & Password Management */}
+      {/* Real Sending IP & Relay / VPN Diagnostic Card */}
+      <section className="card-surface settings-card ip-relay-card">
+        <div className="settings-card-head">
+          <div>
+            <span className="eyebrow text-teal">ADRESSE IP D’ENVOI &amp; RELAIS API (VPN / PROXY)</span>
+            <h2>Contrôler mon adresse IP d’envoi</h2>
+            <p>
+              Vérifiez l’IP publique réelle du serveur et choisissez un relais SMTP dédié si vous souhaitez envoyer depuis une autre adresse IP que Gmail.
+            </p>
+          </div>
+          <button type="button" className="button-secondary" onClick={() => void checkServerIp()} disabled={checkingIp}>
+            {checkingIp ? <LoaderCircle size={15} className="campaign-spin" /> : <Globe size={15} />}
+            {checkingIp ? 'Diagnostic…' : 'Vérifier mon IP serveur'}
+          </button>
+        </div>
+
+        <div className="ip-honest-banner">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>Pourquoi il n’y a pas de « bouton VPN » fictif :</strong> Vercel serverless ({ipCheck?.serverRegion || 'cdg1'}) ne permet pas de monter un tunnel WireGuard/OpenVPN système, et avec Gmail SMTP le destinataire voit toujours l’IP de Google (jamais une clé API VPN grand public). La seule façon fiable et sécurisée de changer votre IP d’envoi réelle est d’ajouter un <strong>relais SMTP</strong> ou une <strong>IP dédiée</strong> ci-dessous.
+          </div>
+        </div>
+
+        {ipCheck && (
+          <div className="ip-live-result">
+            <div className="ip-live-grid">
+              <div>
+                <span>IP publique serveur</span>
+                <strong className="live-tabular">{ipCheck.outboundIp || 'Indisponible'}</strong>
+                <small>{ipCheck.ipSource ? `Source : ${ipCheck.ipSource}` : 'Hors ligne / bloqué'}</small>
+              </div>
+              <div>
+                <span>Région Vercel</span>
+                <strong>{ipCheck.serverRegion}</strong>
+                <small>Diagnostic : {new Intl.DateTimeFormat('fr-FR', { timeStyle: 'medium' }).format(new Date(ipCheck.checkedAt))}</small>
+              </div>
+              <div>
+                <span>Serveur SMTP principal</span>
+                <strong>{ipCheck.envSmtpHost || 'Aucun'}</strong>
+                <small>{ipCheck.envFromEmail || 'Utilisez les comptes ci-dessus'}</small>
+              </div>
+            </div>
+            {ipCheck.activeRelays.length > 0 && (
+              <div className="ip-relay-owners">
+                <div className="ip-relay-owners-title">IP vue par les destinataires pour vos comptes actifs :</div>
+                {ipCheck.activeRelays.map((r) => (
+                  <div key={r.id} className="ip-relay-owner-row">
+                    <strong>{r.fromEmail}</strong>
+                    <span>{r.host}:{r.port}</span>
+                    <em>{r.senderIpOwner}</em>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="ip-options-grid">
+          <div className="ip-option-card">
+            <div className="ip-option-badge is-free">GRATUIT</div>
+            <h3>Brevo SMTP Relay</h3>
+            <p>Change l’IP d’envoi (pool mutualisé distinct de Gmail) sans abonnement. Idéal pour démarrer proprement.</p>
+            <ul>
+              <li>300 e-mails / jour gratuits</li>
+              <li>Hôte : <code>smtp-relay.brevo.com:587</code></li>
+              <li>Clé API SMTP directement compatible</li>
+            </ul>
+            <button type="button" className="button-secondary" onClick={() => openCreate('brevo')}>
+              <Plus size={14} /> Connecter Brevo
+            </button>
+          </div>
+
+          <div className="ip-option-card is-recommended">
+            <div className="ip-option-badge is-paid">PAYANT · IP DÉDIÉE</div>
+            <h3>Amazon SES + IP Dédiée</h3>
+            <p>Votre propre adresse IP dédiée réservée à Assurialis avec réputation isolée et coûts très faibles.</p>
+            <ul>
+              <li>$0.10–$0.16 / 1 000 e-mails</li>
+              <li>IP dédiée dès $24.95/mois (ou gérée $15/m)</li>
+              <li>Haute délivrabilité B2B / assurance</li>
+            </ul>
+            <button type="button" className="button-primary" onClick={() => openCreate('ses')}>
+              <Plus size={14} /> Connecter Amazon SES
+            </button>
+          </div>
+
+          <div className="ip-option-card">
+            <div className="ip-option-badge is-alt">MULTI-RELAIS / API</div>
+            <h3>Resend · Mailgun · Postmark</h3>
+            <p>Ajoutez n’importe quel autre relais SMTP professionnel et laissez la rotation automatique répartir vos envois.</p>
+            <ul>
+              <li>Resend gratuit : 100/jour (3 000/mois)</li>
+              <li>Rotation automatique multi-comptes active</li>
+              <li>SPF / DKIM / DMARC pris en charge</li>
+            </ul>
+            <button type="button" className="button-secondary" onClick={() => openCreate('custom')}>
+              <Plus size={14} /> Connecter un autre relais
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Admin Login Email, Username & Password Management */}
       <section className="card-surface settings-card">
         <div className="settings-card-head">
           <div>
             <span className="eyebrow text-teal">ACCÈS ADMINISTRATEUR</span>
-            <h2>Modifier mon e-mail et mot de passe de connexion</h2>
+            <h2>Modifier mon nom d’utilisateur, e-mail et mot de passe</h2>
             <p>
-              Compte connecté actuellement : <strong>{adminProfile?.email || '—'}</strong>. La modification est enregistrée de façon sécurisée (hash bcrypt).
+              Compte connecté actuellement : <strong>{adminProfile?.name || 'Administrateur'}</strong> ({adminProfile?.email || '—'}). Le nom d’utilisateur peut être modifié immédiatement ; le mot de passe actuel n’est requis que pour changer l’e-mail ou le mot de passe.
             </p>
           </div>
           <UserCog size={20} />
@@ -761,8 +901,8 @@ export function SettingsWorkspace() {
         <form className="settings-form" onSubmit={(e) => void saveAdminAccount(e)}>
           <div className="settings-form-grid">
             <div className="form-field">
-              <label htmlFor="admin-name">Nom d’affichage</label>
-              <input id="admin-name" required value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Administrateur Assurialis" />
+              <label htmlFor="admin-name">Nom d’utilisateur (affiché dans l’application)</label>
+              <input id="admin-name" required minLength={2} maxLength={120} value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Ex. Assurialis Admin" />
             </div>
             <div className="form-field">
               <label htmlFor="admin-email">E-mail de connexion</label>
@@ -799,20 +939,19 @@ export function SettingsWorkspace() {
           </div>
           <div className="settings-confirm-bar">
             <div className="form-field" style={{ flex: 1, minWidth: 240 }}>
-              <label htmlFor="admin-cur-pw"><Lock size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />Mot de passe actuel (requis pour valider)</label>
+              <label htmlFor="admin-cur-pw"><Lock size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />Mot de passe actuel (requis uniquement pour changer l’e-mail ou le mot de passe)</label>
               <input
                 id="admin-cur-pw"
                 type={showAdminPw ? 'text' : 'password'}
-                required
                 autoComplete="current-password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Votre mot de passe actuel"
+                placeholder="Facultatif pour changer seulement le nom d’utilisateur"
               />
             </div>
             <button type="submit" className="button-primary" disabled={savingAdmin}>
               {savingAdmin ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
-              Enregistrer mes identifiants
+              Enregistrer mon profil
             </button>
           </div>
         </form>
@@ -1048,12 +1187,12 @@ export function SettingsWorkspace() {
         </div>
       </section>
 
-      {/* Modern Redesigned Modal: Add / Edit Email Account */}
+      {/* Spacious Two-Column Studio Modal: Add / Edit Email Account */}
       {modalOpen && (
         <div className="dialog-backdrop smtp-backdrop" role="dialog" aria-modal="true" aria-label={editingId ? 'Modifier le compte SMTP' : 'Ajouter un compte SMTP'} onClick={() => setModalOpen(false)}>
           <motion.div
             className="dialog-card smtp-modal-pro"
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            initial={{ opacity: 0, y: 14, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.2 }}
             onClick={(e) => e.stopPropagation()}
@@ -1066,6 +1205,9 @@ export function SettingsWorkspace() {
                 <div>
                   <span className="eyebrow text-teal">{editingId ? 'MODIFIER L’EXPÉDITEUR' : 'NOUVEL EXPÉDITEUR'}</span>
                   <h2>{editingId ? 'Modifier l’e-mail & mot de passe' : 'Connecter une adresse d’envoi'}</h2>
+                  <p className="smtp-modal-subtitle">
+                    Configurez une boîte mail ou un relais SMTP chiffré en AES-256-GCM. Rotation automatique multi-expéditeurs incluse.
+                  </p>
                 </div>
               </div>
               <button type="button" className="smtp-close-btn" onClick={() => setModalOpen(false)} aria-label="Fermer">
@@ -1073,160 +1215,182 @@ export function SettingsWorkspace() {
               </button>
             </div>
 
-            <form onSubmit={(e) => void saveAccount(e)} className="smtp-modal-body">
-              {/* Step 1: Visual Provider Cards */}
-              <div>
-                <div className="smtp-step-label">1. Choisissez votre fournisseur</div>
-                <div className="provider-cards-grid">
-                  {(data?.presets ?? []).map((preset) => {
-                    const meta = PROVIDER_META[preset.key] ?? PROVIDER_META.custom;
-                    const active = form.providerPreset === preset.key;
-                    return (
-                      <button
-                        key={preset.key}
-                        type="button"
-                        className={`provider-card ${active ? 'is-selected' : ''}`}
-                        onClick={() => applyPreset(preset.key)}
-                      >
-                        <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
-                          {meta.short}
-                        </span>
-                        <span className="provider-card-text">
-                          <strong>{preset.label.split('(')[0]?.trim()}</strong>
-                          <small>{preset.dailyLimit.toLocaleString('fr-FR')}/jour</small>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Guided Helper Box */}
-              {activePreset && (
-                <div className="smtp-guide-box">
-                  <div className="smtp-guide-head">
-                    <KeyRound size={16} />
-                    <strong>{activePreset.note}</strong>
+            <form onSubmit={(e) => void saveAccount(e)} className="smtp-modal-form">
+              <div className="smtp-studio-grid">
+                {/* Left Column: Provider Selector + Step-by-Step Guide */}
+                <div className="smtp-studio-col">
+                  <div className="smtp-section-card">
+                    <div className="smtp-step-label">
+                      <span className="smtp-step-num">1</span>
+                      <span>Choisissez votre fournisseur</span>
+                    </div>
+                    <div className="provider-cards-grid">
+                      {(data?.presets ?? []).map((preset) => {
+                        const meta = PROVIDER_META[preset.key] ?? PROVIDER_META.custom;
+                        const active = form.providerPreset === preset.key;
+                        return (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            className={`provider-card ${active ? 'is-selected' : ''}`}
+                            onClick={() => applyPreset(preset.key)}
+                          >
+                            <span className="provider-card-icon" style={{ background: meta.bg, color: meta.color }}>
+                              {meta.short}
+                            </span>
+                            <span className="provider-card-text">
+                              <strong>{preset.label.split('(')[0]?.trim()}</strong>
+                              <small>{preset.dailyLimit.toLocaleString('fr-FR')} e-mails/j</small>
+                            </span>
+                            {active && (
+                              <span className="provider-card-check" aria-hidden="true">
+                                <Check size={12} />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  {activeMeta.steps && (
-                    <ol className="smtp-guide-steps">
-                      {activeMeta.steps.map((s) => <li key={s}>{s}</li>)}
-                    </ol>
-                  )}
-                  {activeMeta.helpUrl && (
-                    <a href={activeMeta.helpUrl} target="_blank" rel="noreferrer" className="smtp-guide-link">
-                      {activeMeta.helpLabel} <ExternalLink size={13} />
-                    </a>
+
+                  {activePreset && (
+                    <div className="smtp-guide-box">
+                      <div className="smtp-guide-head">
+                        <KeyRound size={16} />
+                        <div>
+                          <span className="smtp-guide-eyebrow">GUIDE RAPIDE · {activePreset.label.split('(')[0]?.trim().toUpperCase()}</span>
+                          <strong>{activePreset.note}</strong>
+                        </div>
+                      </div>
+                      {activeMeta.steps && (
+                        <ol className="smtp-guide-steps">
+                          {activeMeta.steps.map((s) => <li key={s}>{s}</li>)}
+                        </ol>
+                      )}
+                      {activeMeta.helpUrl && (
+                        <a href={activeMeta.helpUrl} target="_blank" rel="noreferrer" className="smtp-guide-link">
+                          {activeMeta.helpLabel} <ExternalLink size={13} />
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
 
-              {/* Step 2: Clean Essential Fields */}
-              <div>
-                <div className="smtp-step-label">2. Renseignez votre adresse et mot de passe</div>
-                <div className="settings-form-grid">
-                  <div className="form-field">
-                    <label htmlFor="smtp-from-email">Adresse e-mail *</label>
-                    <input
-                      id="smtp-from-email"
-                      type="email"
-                      required
-                      value={form.fromEmail}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setForm((curr) => ({
-                          ...curr,
-                          fromEmail: val,
-                          username: isSimpleProvider(curr.providerPreset) || !curr.username ? val : curr.username,
-                        }));
-                      }}
-                      placeholder="exemple@gmail.com"
-                    />
+                {/* Right Column: Account Credentials + Advanced + Toggles */}
+                <div className="smtp-studio-col">
+                  <div className="smtp-section-card">
+                    <div className="smtp-step-label">
+                      <span className="smtp-step-num">2</span>
+                      <span>Renseignez votre adresse et mot de passe</span>
+                    </div>
+                    <div className="settings-form-grid smtp-fields-spaced">
+                      <div className="form-field smtp-field-full">
+                        <label htmlFor="smtp-from-email">Adresse e-mail d’envoi *</label>
+                        <input
+                          id="smtp-from-email"
+                          type="email"
+                          required
+                          value={form.fromEmail}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((curr) => ({
+                              ...curr,
+                              fromEmail: val,
+                              username: isSimpleProvider(curr.providerPreset) || !curr.username ? val : curr.username,
+                            }));
+                          }}
+                          placeholder="exemple@gmail.com"
+                        />
+                      </div>
+                      <div className="form-field smtp-field-full">
+                        <label htmlFor="smtp-password">
+                          {editingId ? 'Nouveau mot de passe (vide = inchangé)' : 'Mot de passe d’application / clé SMTP *'}
+                        </label>
+                        <div className="pw-input-wrap">
+                          <input
+                            id="smtp-password"
+                            type={showSmtpPw ? 'text' : 'password'}
+                            required={!editingId}
+                            autoComplete="new-password"
+                            value={form.password}
+                            onChange={(e) => setForm({ ...form, password: e.target.value })}
+                            placeholder={editingId ? '•••••••••••• (inchangé)' : 'xxxx xxxx xxxx xxxx'}
+                          />
+                          <button type="button" className="pw-eye-btn" onClick={() => setShowSmtpPw((v) => !v)} aria-label="Afficher ou masquer">
+                            {showSmtpPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor="smtp-from-name">Nom affiché chez le client *</label>
+                        <input id="smtp-from-name" required maxLength={120} value={form.fromName} onChange={(e) => setForm({ ...form, fromName: e.target.value })} placeholder="Assurialis" />
+                      </div>
+                      <div className="form-field">
+                        <label htmlFor="smtp-label">Nom interne du compte *</label>
+                        <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail 2 · Brevo" />
+                      </div>
+                    </div>
                   </div>
-                  <div className="form-field">
-                    <label htmlFor="smtp-password">
-                      {editingId ? 'Nouveau mot de passe (vide = inchangé)' : 'Mot de passe d’application *'}
+
+                  {/* Collapsible Advanced Section */}
+                  <div className="smtp-advanced-wrap">
+                    <button type="button" className="smtp-advanced-toggle" onClick={() => setShowAdvanced((v) => !v)}>
+                      <span>Options avancées (serveur SMTP, port, limite quotidienne)</span>
+                      {showAdvanced ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                    </button>
+                    {showAdvanced && (
+                      <div className="settings-form-grid smtp-advanced-grid">
+                        <div className="form-field">
+                          <label htmlFor="smtp-host">Serveur SMTP (hôte)</label>
+                          <input id="smtp-host" required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="smtp.gmail.com" />
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="smtp-port">Port SMTP</label>
+                          <select id="smtp-port" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}>
+                            <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH)</option>
+                            <option value={587}>587 (STARTTLS — Outlook, Brevo, SES)</option>
+                            <option value={2525}>2525 (Alternative STARTTLS)</option>
+                          </select>
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
+                          <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="exemple@gmail.com" />
+                        </div>
+                        <div className="form-field">
+                          <label htmlFor="smtp-reply-to">E-mail de réponse (optionnel)</label>
+                          <input id="smtp-reply-to" type="email" value={form.replyTo} onChange={(e) => setForm({ ...form, replyTo: e.target.value })} placeholder="Même adresse si vide" />
+                        </div>
+                        <div className="form-field smtp-field-full">
+                          <label htmlFor="smtp-limit">Limite quotidienne d’envoi</label>
+                          <input id="smtp-limit" type="number" min={1} max={100000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Clean Toggles */}
+                  <div className="smtp-toggles-row">
+                    <label className="smtp-toggle-pill">
+                      <input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} />
+                      <span>Compte actif (inclus dans la rotation automatique)</span>
                     </label>
-                    <div className="pw-input-wrap">
-                      <input
-                        id="smtp-password"
-                        type={showSmtpPw ? 'text' : 'password'}
-                        required={!editingId}
-                        autoComplete="new-password"
-                        value={form.password}
-                        onChange={(e) => setForm({ ...form, password: e.target.value })}
-                        placeholder={editingId ? '•••••••••••• (inchangé)' : 'xxxx xxxx xxxx xxxx'}
-                      />
-                      <button type="button" className="pw-eye-btn" onClick={() => setShowSmtpPw((v) => !v)} aria-label="Afficher ou masquer">
-                        {showSmtpPw ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="smtp-from-name">Nom affiché chez le client *</label>
-                    <input id="smtp-from-name" required maxLength={120} value={form.fromName} onChange={(e) => setForm({ ...form, fromName: e.target.value })} placeholder="Assurialis" />
-                  </div>
-                  <div className="form-field">
-                    <label htmlFor="smtp-label">Nom interne du compte *</label>
-                    <input id="smtp-label" required maxLength={100} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex. Gmail 2" />
+                    <label className="smtp-toggle-pill">
+                      <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
+                      <span>Définir comme compte par défaut</span>
+                    </label>
                   </div>
                 </div>
-              </div>
-
-              {/* Collapsible Advanced Section */}
-              <div className="smtp-advanced-wrap">
-                <button type="button" className="smtp-advanced-toggle" onClick={() => setShowAdvanced((v) => !v)}>
-                  <span>Options avancées (serveur SMTP, port, limite quotidienne)</span>
-                  {showAdvanced ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                </button>
-                {showAdvanced && (
-                  <div className="settings-form-grid smtp-advanced-grid">
-                    <div className="form-field">
-                      <label htmlFor="smtp-host">Serveur SMTP (hôte)</label>
-                      <input id="smtp-host" required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="smtp.gmail.com" />
-                    </div>
-                    <div className="form-field">
-                      <label htmlFor="smtp-port">Port SMTP</label>
-                      <select id="smtp-port" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })}>
-                        <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH)</option>
-                        <option value={587}>587 (STARTTLS — Outlook, Brevo, SES)</option>
-                        <option value={2525}>2525 (Alternative STARTTLS)</option>
-                      </select>
-                    </div>
-                    <div className="form-field">
-                      <label htmlFor="smtp-username">Identifiant SMTP (login)</label>
-                      <input id="smtp-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="exemple@gmail.com" />
-                    </div>
-                    <div className="form-field">
-                      <label htmlFor="smtp-reply-to">E-mail de réponse (optionnel)</label>
-                      <input id="smtp-reply-to" type="email" value={form.replyTo} onChange={(e) => setForm({ ...form, replyTo: e.target.value })} placeholder="Même adresse si vide" />
-                    </div>
-                    <div className="form-field">
-                      <label htmlFor="smtp-limit">Limite quotidienne d’envoi</label>
-                      <input id="smtp-limit" type="number" min={1} max={100000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Clean Toggles */}
-              <div className="smtp-toggles-row">
-                <label className="smtp-toggle-pill">
-                  <input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} />
-                  <span>Compte actif (inclus dans la rotation automatique)</span>
-                </label>
-                <label className="smtp-toggle-pill">
-                  <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
-                  <span>Compte par défaut</span>
-                </label>
               </div>
 
               <div className="smtp-modal-footer">
-                <button type="button" className="button-secondary" onClick={() => setModalOpen(false)}>Annuler</button>
-                <button type="submit" className="button-primary" disabled={saving}>
-                  {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
-                  {editingId ? 'Enregistrer les modifications' : 'Connecter cette adresse'}
-                </button>
+                <span className="smtp-footer-secure"><ShieldCheck size={14} /> Mot de passe chiffré AES-256-GCM en base PostgreSQL</span>
+                <div className="smtp-footer-btns">
+                  <button type="button" className="button-secondary" onClick={() => setModalOpen(false)}>Annuler</button>
+                  <button type="submit" className="button-primary" disabled={saving}>
+                    {saving ? <LoaderCircle size={15} className="campaign-spin" /> : <CheckCircle2 size={15} />}
+                    {editingId ? 'Enregistrer les modifications' : 'Connecter cette adresse'}
+                  </button>
+                </div>
               </div>
             </form>
           </motion.div>

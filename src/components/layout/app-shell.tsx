@@ -23,7 +23,7 @@ const navigation = [
   { label: 'Analyses', href: '/analytics', icon: BarChart3 },
 ];
 
-export function AppShell({ children, userEmail }: { children: React.ReactNode; userEmail: string }) {
+export function AppShell({ children, userEmail, userName }: { children: React.ReactNode; userEmail: string; userName?: string | null }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const liveCtx = useLiveOptional();
@@ -35,7 +35,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
     : null;
 
   const active = navigation.find((item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href)));
-  const displayName = userEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Administrateur';
+  const displayName = userName?.trim() || userEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Administrateur';
   const sideContent = (
     <>
       <Link href="/dashboard" className="sidebar-brand" aria-label="Assurialis — tableau de bord" onClick={() => setMobileOpen(false)}>
@@ -80,8 +80,11 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
       </div>
       <div className="sidebar-profile">
         <div className="profile-avatar">{initials(displayName, 'A')}</div>
-        <div className="profile-meta"><strong>{displayName}</strong><span>Administrateur</span></div>
-        <button className="profile-logout" onClick={() => signOut({ callbackUrl: '/login' })} aria-label="Se déconnecter" title="Se déconnecter"><LogOut size={17} /></button>
+        <div className="profile-meta" title={userEmail}><strong>{displayName}</strong><span>{userEmail}</span></div>
+        <div className="profile-actions">
+          <Link href="/settings" onClick={() => setMobileOpen(false)} className="profile-action-btn" aria-label="Paramètres" title="Paramètres & compte"><Settings2 size={16} /></Link>
+          <button type="button" className="profile-logout" onClick={() => signOut({ callbackUrl: '/login' })} aria-label="Se déconnecter" title="Se déconnecter"><LogOut size={16} /></button>
+        </div>
       </div>
     </>
   );
@@ -134,8 +137,23 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
             ) : (
               <span className="topbar-env"><span className="live-dot" /> Espace sécurisé</span>
             )}
-            <Link href="/settings" className="topbar-icon" aria-label="Paramètres" title="Paramètres & SMTP"><Settings2 size={18} /></Link>
-            <div className="topbar-avatar">{initials(displayName, 'A')}</div>
+            <div className="topbar-account-group" role="group" aria-label="Compte et paramètres">
+              <Link href="/settings" className="topbar-group-btn" aria-label="Paramètres" title="Paramètres & compte">
+                <Settings2 size={16} />
+                <span className="topbar-group-label">Paramètres</span>
+              </Link>
+              <button
+                type="button"
+                className="topbar-group-btn topbar-group-logout"
+                onClick={() => signOut({ callbackUrl: '/login' })}
+                aria-label="Se déconnecter"
+                title="Se déconnecter"
+              >
+                <LogOut size={16} />
+                <span className="topbar-group-label">Déconnexion</span>
+              </button>
+            </div>
+            <div className="topbar-avatar" title={`${displayName} · ${userEmail}`}>{initials(displayName, 'A')}</div>
           </div>
         </header>
         <div className="main-content">{children}</div>

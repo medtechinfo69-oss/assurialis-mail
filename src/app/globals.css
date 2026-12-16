@@ -3947,3 +3947,555 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
   }
 }
 
+/* =====================================================================
+ * Grouped Settings & Logout Controls (Sidebar + Topbar)
+ * ===================================================================== */
+.profile-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.profile-meta strong,
+.profile-meta span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f3f6fa;
+  border: 1px solid #e1e8f0;
+  flex: 0 0 auto;
+}
+
+.profile-action-btn,
+.profile-actions .profile-logout {
+  width: 29px;
+  height: 29px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #4b617a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+
+.profile-action-btn:hover {
+  background: #ffffff;
+  color: #0B2A5B;
+}
+
+.profile-actions .profile-logout:hover {
+  background: #fff0f0;
+  color: #b42318;
+}
+
+.topbar-account-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #f4f7fb;
+  border: 1px solid #dde6f0;
+}
+
+.topbar-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #29415c;
+  font-size: 12.5px;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+
+.topbar-group-btn:hover {
+  background: #fff;
+  color: #0B2A5B;
+  box-shadow: 0 1px 3px rgba(11, 42, 91, 0.08);
+}
+
+.topbar-group-logout:hover {
+  background: #fff0f0;
+  color: #b42318;
+}
+
+@media (max-width: 900px) {
+  .topbar-group-label {
+    display: none;
+  }
+  .topbar-group-btn {
+    padding: 0 8px;
+  }
+}
+
+/* =====================================================================
+ * Spacious Two-Column Studio Modal: NOUVEL EXPÉDITEUR
+ * ===================================================================== */
+.smtp-backdrop {
+  padding: 20px;
+}
+
+.smtp-modal-pro {
+  width: min(100%, 1060px) !important;
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 0 !important;
+  border-radius: 22px !important;
+  border: 1px solid #cfdceb !important;
+  box-shadow: 0 32px 84px rgba(11, 42, 91, 0.26) !important;
+  background: #f6f9fc !important;
+}
+
+.smtp-modal-header {
+  padding: 24px 32px !important;
+  border-bottom: 1px solid #e1e9f2 !important;
+  background: #ffffff !important;
+}
+
+.smtp-modal-badge {
+  width: 52px !important;
+  height: 52px !important;
+  border-radius: 15px !important;
+  font-size: 20px !important;
+  box-shadow: 0 4px 14px rgba(11, 42, 91, 0.08);
+}
+
+.smtp-modal-header h2 {
+  font-size: 23px !important;
+  letter-spacing: -0.025em;
+}
+
+.smtp-modal-subtitle {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: #5a7088;
+  line-height: 1.45;
+}
+
+.smtp-modal-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.smtp-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 22px;
+  padding: 26px 32px;
+}
+
+.smtp-studio-col {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.smtp-section-card {
+  background: #ffffff;
+  border: 1px solid #dce6f0;
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 2px 10px rgba(11, 42, 91, 0.03);
+}
+
+.smtp-step-label {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px !important;
+  font-size: 12.5px !important;
+  letter-spacing: 0.07em !important;
+  color: #0B2A5B !important;
+}
+
+.smtp-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #0FA3B1;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.smtp-modal-pro .provider-cards-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 11px !important;
+}
+
+.smtp-modal-pro .provider-card {
+  position: relative;
+  padding: 13px 14px !important;
+  gap: 12px !important;
+  border-radius: 13px !important;
+  border: 1.5px solid #d9e3ef !important;
+  background: #fbfdff !important;
+}
+
+.smtp-modal-pro .provider-card:hover {
+  border-color: #77c6cf !important;
+  background: #f5fbfc !important;
+}
+
+.smtp-modal-pro .provider-card.is-selected {
+  border-color: #0FA3B1 !important;
+  background: #edf9fb !important;
+  box-shadow: 0 0 0 3px rgba(15, 163, 177, 0.14) !important;
+}
+
+.smtp-modal-pro .provider-card-icon {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 11px !important;
+  font-size: 15px !important;
+}
+
+.smtp-modal-pro .provider-card-text strong {
+  font-size: 13.5px !important;
+  font-weight: 750;
+}
+
+.smtp-modal-pro .provider-card-text small {
+  font-size: 11.5px !important;
+  color: #5a7088 !important;
+}
+
+.provider-card-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 19px;
+  height: 19px;
+  border-radius: 999px;
+  background: #0FA3B1;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.smtp-modal-pro .smtp-guide-box {
+  padding: 18px 20px !important;
+  border-radius: 16px !important;
+  gap: 12px !important;
+  background: #eef9fb !important;
+  border: 1px solid #c2e5eb !important;
+}
+
+.smtp-guide-eyebrow {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #0a7984;
+  margin-bottom: 4px;
+}
+
+.smtp-fields-spaced {
+  gap: 16px !important;
+}
+
+.smtp-field-full {
+  grid-column: 1 / -1;
+}
+
+.smtp-modal-pro .form-field input,
+.smtp-modal-pro .form-field select {
+  height: 44px;
+  padding: 0 14px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+
+.smtp-modal-pro .smtp-advanced-wrap {
+  border-radius: 14px !important;
+  background: #ffffff !important;
+  border: 1px solid #dce6f0 !important;
+}
+
+.smtp-modal-pro .smtp-advanced-toggle {
+  padding: 15px 20px !important;
+}
+
+.smtp-modal-pro .smtp-advanced-grid {
+  padding: 6px 20px 20px !important;
+  gap: 14px !important;
+}
+
+.smtp-modal-pro .smtp-toggles-row {
+  flex-direction: column;
+  gap: 10px !important;
+}
+
+.smtp-modal-pro .smtp-toggle-pill {
+  padding: 12px 15px !important;
+  border-radius: 12px !important;
+  background: #ffffff !important;
+  border: 1px solid #dce6f0 !important;
+  width: 100%;
+}
+
+.smtp-modal-pro .smtp-modal-footer {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between !important;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 18px 32px !important;
+  background: #ffffff;
+  border-top: 1px solid #e1e9f2 !important;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+.smtp-footer-secure {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #4f6780;
+  font-weight: 600;
+}
+
+.smtp-footer-secure svg {
+  color: #0FA3B1;
+}
+
+.smtp-footer-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* =====================================================================
+ * Real Sending IP & Relay / VPN Diagnostic Card (/settings)
+ * ===================================================================== */
+.ip-relay-card {
+  display: grid;
+  gap: 16px;
+}
+
+.ip-honest-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1px solid #f0d7a7;
+  background: #fffaf0;
+  color: #6b4506;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ip-honest-banner svg {
+  color: #b4690e;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.ip-live-result {
+  padding: 16px 18px;
+  border-radius: 13px;
+  border: 1px solid #c9e5ea;
+  background: #f3fbfc;
+  display: grid;
+  gap: 14px;
+}
+
+.ip-live-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ip-live-grid > div {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #dce8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ip-live-grid span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #5b7088;
+  font-weight: 700;
+}
+
+.ip-live-grid strong {
+  font-size: 16px;
+  color: #0B2A5B;
+  font-weight: 800;
+}
+
+.ip-live-grid small {
+  font-size: 11.5px;
+  color: #647b94;
+}
+
+.ip-relay-owners {
+  display: grid;
+  gap: 7px;
+}
+
+.ip-relay-owners-title {
+  font-size: 12px;
+  font-weight: 750;
+  color: #1f3c5a;
+}
+
+.ip-relay-owner-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) auto minmax(0, 1.4fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #fff;
+  border: 1px solid #dce8f0;
+  font-size: 12.5px;
+}
+
+.ip-relay-owner-row strong {
+  color: #0B2A5B;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ip-relay-owner-row span {
+  color: #56708a;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11.5px;
+}
+
+.ip-relay-owner-row em {
+  font-style: normal;
+  color: #0a7984;
+  font-weight: 600;
+}
+
+.ip-options-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ip-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid #dce6f0;
+  background: #ffffff;
+}
+
+.ip-option-card.is-recommended {
+  border-color: #8dd3da;
+  background: linear-gradient(180deg, #f4fcfd 0%, #ffffff 60%);
+  box-shadow: 0 8px 22px rgba(15, 163, 177, 0.08);
+}
+
+.ip-option-badge {
+  width: fit-content;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.ip-option-badge.is-free { background: #e3f9ef; color: #0f7653; }
+.ip-option-badge.is-paid { background: #0B2A5B; color: #9be8ee; }
+.ip-option-badge.is-alt { background: #eeecfe; color: #5b48c7; }
+
+.ip-option-card h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #0B2A5B;
+}
+
+.ip-option-card p {
+  margin: 0;
+  font-size: 12.8px;
+  color: #4f647d;
+  line-height: 1.5;
+}
+
+.ip-option-card ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12.3px;
+  color: #2f4660;
+  flex: 1;
+}
+
+.ip-option-card code {
+  font-size: 11px;
+  background: #f1f5f9;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #0B2A5B;
+}
+
+@media (max-width: 960px) {
+  .smtp-studio-grid,
+  .ip-live-grid,
+  .ip-options-grid {
+    grid-template-columns: 1fr;
+  }
+  .ip-relay-owner-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .smtp-studio-grid,
+  .smtp-modal-header,
+  .smtp-modal-pro .smtp-modal-footer {
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .smtp-modal-pro .provider-cards-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .smtp-footer-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+
