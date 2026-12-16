@@ -462,8 +462,8 @@ export function AnalyticsWorkspace() {
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#edf1f6" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#8290a2' }} tickLine={false} axisLine={{ stroke: '#e5ebf2' }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#8290a2' }} tickLine={false} axisLine={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#334a63' }} tickLine={false} axisLine={{ stroke: '#cbd9e6' }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#334a63' }} tickLine={false} axisLine={false} />
                       <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e4ebf2', fontSize: 12, boxShadow: '0 10px 25px rgba(11,42,91,.09)' }} />
                       <Area type="monotone" dataKey={excludeMachineOpens ? 'humanOpens' : 'opens'} name="Ouvertures" stroke="#0FA3B1" strokeWidth={2.2} fillOpacity={1} fill="url(#gradOpens)" />
                       <Area type="monotone" dataKey="clicks" name="Clics" stroke="#0B2A5B" strokeWidth={2.2} fillOpacity={1} fill="url(#gradClicks)" />
@@ -575,8 +575,8 @@ export function AnalyticsWorkspace() {
                     <ResponsiveContainer width="100%" height={Math.max(180, linkChartData.length * 42)}>
                       <BarChart data={linkChartData} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#edf1f6" horizontal={false} />
-                        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10, fill: '#8290a2' }} />
-                        <YAxis type="category" dataKey="name" width={155} tick={{ fontSize: 10, fill: '#4c5f77' }} />
+                        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12, fill: '#334a63' }} />
+                        <YAxis type="category" dataKey="name" width={165} tick={{ fontSize: 12, fill: '#1e3552' }} />
                         <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e4ebf2', fontSize: 12 }} />
                         <Bar dataKey="clicks" name="Clics totaux" fill="#0B2A5B" radius={[0, 6, 6, 0]} />
                         <Bar dataKey="uniqueClicks" name="Clics uniques" fill="#0FA3B1" radius={[0, 6, 6, 0]} />
@@ -704,7 +704,7 @@ export function AnalyticsWorkspace() {
 
           <div className="analytics-contacts-search no-print">
             <label className="search-field">
-              <Search size={14} />
+              <Search size={16} strokeWidth={2.2} />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}

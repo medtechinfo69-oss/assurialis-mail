@@ -1050,7 +1050,7 @@ export function AutomationsWorkspace() {
               <p className="muted-copy">Historique réel des envois, modifications, formulaires et actions admin.</p>
             </div>
             <div className="auto-log-search">
-              <Search size={14} />
+              <Search size={16} strokeWidth={2.2} />
               <input
                 value={logSearch}
                 onChange={(e) => {
