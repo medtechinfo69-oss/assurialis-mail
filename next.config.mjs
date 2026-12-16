@@ -4,6 +4,7 @@ const nextConfig = {
   experimental: {
     cpus: 1,
     webpackMemoryOptimizations: true,
+    optimizePackageImports: ['lucide-react', 'recharts', 'framer-motion'],
     serverActions: { bodySizeLimit: '2mb' }
   },
   images: { unoptimized: true },

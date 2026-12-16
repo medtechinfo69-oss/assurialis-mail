@@ -632,6 +632,10 @@ export function AnalyticsWorkspace() {
                     if (block.type === 'heading') return <h3 key={block.id}>{block.text}</h3>;
                     if (block.type === 'paragraph') return <p key={block.id}>{block.text}</p>;
                     if (block.type === 'divider') return <hr key={block.id} />;
+                    if (block.type === 'spacer') return <div key={block.id} style={{ height: block.height }} />;
+                    if (block.type === 'image') return <p key={block.id} style={{ fontSize: 12.5, color: '#4f647d' }}>[Image : {block.alt || block.url}]</p>;
+                    if (block.type === 'html') return <p key={block.id} style={{ fontSize: 12.5, color: '#0a7f8a', fontWeight: 600 }}>[Bloc HTML personnalisé]</p>;
+                    if (block.type !== 'button') return null;
                     const stats = data.clickByBlock[block.id] ?? { clicks: 0, uniqueClicks: 0, url: block.url };
                     const total = data.kpis.clicksTotal || 1;
                     const pct = stats.clicks > 0 ? Math.round((stats.clicks / total) * 1000) / 10 : 0;

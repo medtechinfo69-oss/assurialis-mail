@@ -126,6 +126,9 @@ function blockName(block: EmailTemplateBlock['type']) {
   if (block === 'heading') return 'Titre';
   if (block === 'paragraph') return 'Texte';
   if (block === 'button') return 'Bouton';
+  if (block === 'image') return 'Image';
+  if (block === 'spacer') return 'Espace';
+  if (block === 'html') return 'HTML libre';
   return 'Séparateur';
 }
 
@@ -345,7 +348,13 @@ export function CampaignsWorkspace() {
         ? { id: newBlockId(), type, text: 'Votre message' }
         : type === 'button'
           ? { id: newBlockId(), type, text: 'En savoir plus', url: '' }
-          : { id: newBlockId(), type };
+          : type === 'image'
+            ? { id: newBlockId(), type, url: '', alt: 'Visuel Assurialis', widthPct: 100, align: 'center' }
+            : type === 'spacer'
+              ? { id: newBlockId(), type, height: 24 }
+              : type === 'html'
+                ? { id: newBlockId(), type, html: '<p style="font-family:Arial,sans-serif;color:#162b47">Votre bloc HTML personnalisé…</p>' }
+                : { id: newBlockId(), type };
     setDraft((current) => current ? { ...current, blocks: [...current.blocks, block] } : current);
   }
 
@@ -526,17 +535,20 @@ export function CampaignsWorkspace() {
             </section>
 
             <section className="campaign-form-card card-surface">
-              <div className="campaign-section-title"><div><span className="eyebrow text-teal">03 · CORPS</span><h2>Blocs du message</h2><p>HTML arbitraire interdit ; les liens de bouton doivent être HTTPS.</p></div><FileText size={18} /></div>
+              <div className="campaign-section-title"><div><span className="eyebrow text-teal">03 · CORPS</span><h2>Blocs du message</h2><p>Blocs visuels ou HTML libre sécurisé (les scripts sont filtrés automatiquement) ; liens HTTPS recommandés.</p></div><FileText size={18} /></div>
               <div className="campaign-block-list">
                 {draft.blocks.map((block, index) => <article className="campaign-block-card" key={block.id}>
                   <div className="campaign-block-head"><span className="campaign-block-index">{String(index + 1).padStart(2, '0')}</span><strong>{blockName(block.type)}</strong><div className="campaign-block-actions"><button type="button" disabled={index === 0} onClick={() => moveBlock(index, -1)} title="Monter" aria-label="Monter le bloc"><ArrowUp size={13} /></button><button type="button" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} title="Descendre" aria-label="Descendre le bloc"><ArrowDown size={13} /></button><button type="button" onClick={() => removeBlock(index)} title="Supprimer" aria-label="Supprimer le bloc"><Trash2 size={13} /></button></div></div>
                   {block.type === 'heading' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Titre</label><textarea id={`campaign-block-${block.id}`} rows={2} maxLength={600} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'paragraph' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Texte</label><textarea id={`campaign-block-${block.id}`} rows={4} maxLength={3000} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'button' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-button-text-${block.id}`}>Libellé</label><input id={`campaign-button-text-${block.id}`} maxLength={120} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-button-url-${block.id}`}>Lien HTTPS · facultatif</label><input id={`campaign-button-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div></div>}
+                  {block.type === 'image' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-img-url-${block.id}`}>URL image HTTPS</label><input id={`campaign-img-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-img-alt-${block.id}`}>Texte alternatif</label><input id={`campaign-img-alt-${block.id}`} maxLength={240} value={block.alt} onChange={(event) => updateBlock(index, { alt: event.target.value })} /></div></div>}
+                  {block.type === 'spacer' && <div className="form-field"><label htmlFor={`campaign-spacer-${block.id}`}>Hauteur (px) : {block.height} px</label><input id={`campaign-spacer-${block.id}`} type="range" min={8} max={96} step={4} value={block.height} onChange={(event) => updateBlock(index, { height: Number(event.target.value) })} /></div>}
+                  {block.type === 'html' && <div className="form-field"><label htmlFor={`campaign-html-${block.id}`}>Code HTML libre <small>· scripts filtrés automatiquement</small></label><textarea id={`campaign-html-${block.id}`} className="tpl-code-editor" rows={7} maxLength={20000} spellCheck={false} value={block.html} onChange={(event) => updateBlock(index, { html: event.target.value })} /></div>}
                   {block.type === 'divider' && <p className="campaign-divider-hint">Séparateur discret entre deux sections.</p>}
                 </article>)}
               </div>
-              <div className="campaign-add-blocks"><span>Ajouter :</span><button type="button" onClick={() => addBlock('heading')}><Plus size={12} /> Titre</button><button type="button" onClick={() => addBlock('paragraph')}><Plus size={12} /> Texte</button><button type="button" onClick={() => addBlock('button')}><Plus size={12} /> Bouton</button><button type="button" onClick={() => addBlock('divider')}><Plus size={12} /> Séparateur</button></div>
+              <div className="campaign-add-blocks"><span>Ajouter :</span><button type="button" onClick={() => addBlock('heading')}><Plus size={12} /> Titre</button><button type="button" onClick={() => addBlock('paragraph')}><Plus size={12} /> Texte</button><button type="button" onClick={() => addBlock('button')}><Plus size={12} /> Bouton</button><button type="button" onClick={() => addBlock('image')}><Plus size={12} /> Image</button><button type="button" onClick={() => addBlock('html')}><Plus size={12} /> HTML libre</button><button type="button" onClick={() => addBlock('divider')}><Plus size={12} /> Séparateur</button></div>
               <div className="campaign-variables"><strong>Variables de personnalisation</strong><span>{PERSONALIZATION_FIELDS.map((field) => <code key={field.key}>{`{{${field.key}}}`}</code>)} · les données sont échappées avant insertion dans le message.</span></div>
             </section>
             <div className="campaign-editor-actions"><button type="button" className="button-secondary" onClick={() => setView('library')}>Annuler</button><button type="button" className="button-secondary" onClick={() => void saveDraft()} disabled={saving}><Save size={14} /> Enregistrer le brouillon</button><button type="button" className="button-primary" onClick={() => { setLaunchOpen(true); setConfirmed(false); }} disabled={!canSend || eligibleCount === null || eligibleCount < 1}><Send size={14} /> Programmer / envoyer</button></div>

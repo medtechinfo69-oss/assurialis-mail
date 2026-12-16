@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { signOut } from 'next-auth/react';
 import {
@@ -166,6 +167,9 @@ function isSimpleProvider(key: SmtpPresetKey) {
 }
 
 export function SettingsWorkspace() {
+  const router = useRouter();
+  const [clearingCache, setClearingCache] = useState(false);
+  const [lastCacheCleared, setLastCacheCleared] = useState<string | null>(null);
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -437,6 +441,37 @@ export function SettingsWorkspace() {
   const env = data?.envStatus;
   const activePreset = data?.presets.find((p) => p.key === form.providerPreset);
   const activeMeta = PROVIDER_META[form.providerPreset] ?? PROVIDER_META.custom;
+
+  async function clearAppCache() {
+    setClearingCache(true);
+    try {
+      const res = await fetch('/api/settings/cache', { method: 'POST' });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error || 'Impossible de vider le cache serveur.');
+      try {
+        sessionStorage.clear();
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith('assurialis') || key.startsWith('cache:')) localStorage.removeItem(key);
+        }
+        if ('caches' in window) {
+          const names = await window.caches.keys();
+          await Promise.all(names.map((name) => window.caches.delete(name)));
+        }
+      } catch {
+        // Ignore browser storage restrictions
+      }
+      router.refresh();
+      await load();
+      const timeLabel = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date());
+      setLastCacheCleared(timeLabel);
+      toast.success(`Cache vidé et données actualisées (${timeLabel}) !`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erreur lors du nettoyage du cache.');
+    } finally {
+      setClearingCache(false);
+    }
+  }
+
   const enabledDbAccounts = (data?.accounts ?? []).filter((a) => a.isEnabled);
   const envExtraCap = env?.smtpReady && !enabledDbAccounts.some((a) => a.fromEmail === env.fromEmail) ? 400 : 0;
   const totalAccounts = enabledDbAccounts.length + (envExtraCap ? 1 : 0);
@@ -729,6 +764,32 @@ export function SettingsWorkspace() {
             </button>
           </div>
         )}
+      </section>
+
+
+      {/* Performance & Cache Clear Card */}
+      <section className="card-surface settings-card cache-card">
+        <div className="cache-card-row">
+          <div className="cache-card-info">
+            <span className="eyebrow text-teal">PERFORMANCE &amp; CACHE</span>
+            <h2>Vider le cache de l’application</h2>
+            <p>Rafraîchit immédiatement le cache serveur Next.js (tableau de bord, contacts, campagnes, modèles, analyses) ainsi que le cache local de votre navigateur.</p>
+            {lastCacheCleared && (
+              <span className="cache-cleared-badge">
+                <CheckCircle2 size={14} /> Cache vidé à {lastCacheCleared}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="button-secondary cache-clear-btn"
+            onClick={() => void clearAppCache()}
+            disabled={clearingCache}
+          >
+            {clearingCache ? <LoaderCircle size={15} className="campaign-spin" /> : <RefreshCw size={15} />}
+            {clearingCache ? 'Nettoyage en cours…' : 'Vider le cache'}
+          </button>
+        </div>
       </section>
 
       {/* Modern Redesigned Modal: Add / Edit Email Account */}

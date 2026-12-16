@@ -11,7 +11,10 @@ export async function GET() {
   const user = await requireUser();
   if (!user) return unauthorized();
   try {
-    const saved = await prisma.emailTemplate.findMany({ orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }] });
+    const saved = await prisma.emailTemplate.findMany({
+      orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }],
+      select: { id: true, name: true, category: true, description: true, subject: true, preheader: true, blocks: true, createdAt: true, updatedAt: true },
+    });
     const templates = [
       ...BUILT_IN_TEMPLATES,
       ...saved.map((template) => ({
@@ -20,7 +23,7 @@ export async function GET() {
         isBuiltin: false,
       })),
     ];
-    return NextResponse.json({ templates });
+    return NextResponse.json({ templates }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Failed to load email templates:', error);
     return NextResponse.json({
