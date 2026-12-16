@@ -1,10 +1,15 @@
 import { ImportStatus, Prisma } from '@prisma/client';
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { encryptSecret } from '@/lib/security';
 import { enqueueImport } from '@/lib/qstash';
+import { hasQStashConfigured } from '@/lib/campaign-queue';
+import { runImportPipeline } from '@/lib/import/worker';
 import { errorResponse, requireUser, unauthorized } from '@/lib/api';
+
+export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const schema = z.object({
   sourcePath: z.string().min(1).max(512),
@@ -76,11 +81,17 @@ export async function POST(request: NextRequest) {
         listId: input.listId || null,
       },
     });
-    try {
-      await enqueueImport('/api/jobs/import/prepare', { jobId: job.id });
-    } catch (error) {
-      await prisma.importJob.update({ where: { id: job.id }, data: { status: ImportStatus.FAILED, errorMessage: error instanceof Error ? error.message : 'Queue indisponible.' } });
-      throw error;
+    if (hasQStashConfigured()) {
+      try {
+        await enqueueImport('/api/jobs/import/prepare', { jobId: job.id });
+      } catch (error) {
+        await prisma.importJob.update({ where: { id: job.id }, data: { status: ImportStatus.FAILED, errorMessage: error instanceof Error ? error.message : 'Queue indisponible.' } });
+        throw error;
+      }
+    } else {
+      after(async () => {
+        await runImportPipeline(job.id);
+      });
     }
     return NextResponse.json({ job: { id: job.id, status: job.status, originalName: job.originalName } }, { status: 201 });
   } catch (error) {

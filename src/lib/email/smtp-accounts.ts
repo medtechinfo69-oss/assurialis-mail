@@ -235,7 +235,8 @@ export function getEnvSmtpStatus() {
     process.env.QSTASH_NEXT_SIGNING_KEY?.trim(),
   );
   const webhookConfigured = Boolean(process.env.MAIL_WEBHOOK_SECRET && process.env.MAIL_WEBHOOK_SECRET.length >= 32);
-  const blobConfigured = Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+  const storageMode = process.env.BLOB_READ_WRITE_TOKEN?.trim() ? 'vercel-blob' : 'postgres-encrypted';
+  const blobConfigured = true;
 
   return {
     provider,
@@ -252,6 +253,7 @@ export function getEnvSmtpStatus() {
     qstashConfigured,
     webhookConfigured,
     blobConfigured,
+    storageMode,
     spfInclude: process.env.SMTP_SPF_INCLUDE?.trim() || null,
   };
 }

@@ -2103,3 +2103,202 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
   .tpl-studio-topbar { padding: 12px 14px; }
   .tpl-library-toolbar select { width: 100%; }
 }
+
+/* ---- Real-Time Infrastructure Diagnostics (Webhook & Import Storage) ---- */
+.diag-card {
+  display: grid;
+  gap: 18px;
+}
+
+.diag-refresh-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.diag-panel {
+  border: 1px solid #d9e4ef;
+  border-radius: 14px;
+  padding: 18px;
+  background: #f9fbfd;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.diag-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.diag-panel-head strong {
+  display: block;
+  font-size: 14.5px;
+  color: #0b2a5b;
+  line-height: 1.3;
+}
+
+.diag-panel-head small {
+  display: block;
+  font-size: 12.5px;
+  color: #546981;
+  margin-top: 3px;
+}
+
+.diag-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.diag-badge-ok {
+  background: #e6f7f2;
+  color: #0d7a5f;
+  border: 1px solid #b8e8d9;
+}
+
+.diag-badge-warn {
+  background: #fef5e7;
+  color: #a36205;
+  border: 1px solid #f7d9a8;
+}
+
+.diag-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid #d4e0ec;
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.diag-endpoint code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #0b2a5b;
+}
+
+.diag-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #cddae8;
+  background: #f3f7fb;
+  color: #0b2a5b;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.diag-copy-btn:hover {
+  background: #e7f0f9;
+}
+
+.diag-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.diag-stats > div {
+  background: #ffffff;
+  border: 1px solid #e1e9f2;
+  border-radius: 10px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.diag-stats span {
+  display: block;
+  font-size: 11px;
+  color: #5d728a;
+  font-weight: 600;
+}
+
+.diag-stats strong {
+  display: block;
+  font-size: 17px;
+  color: #0b2a5b;
+  margin-top: 2px;
+}
+
+.diag-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #536880;
+}
+
+.diag-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diag-event-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid #e1e9f2;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.diag-event-type {
+  font-weight: 700;
+  font-size: 10.5px;
+  color: #0a7f8a;
+  background: #e8f6f8;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.diag-event-email {
+  color: #162b47;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diag-event-row small {
+  color: #60758c;
+  white-space: nowrap;
+}
+
+@media (max-width: 980px) {
+  .diag-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .diag-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

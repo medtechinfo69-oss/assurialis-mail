@@ -138,6 +138,21 @@ model UploadedAsset {
   @@map("uploaded_assets")
 }
 
+model ImportBlobPart {
+  id        String   @id @default(cuid())
+  path      String   @db.VarChar(512)
+  partIndex Int
+  ownerId   String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@unique([path, partIndex])
+  @@index([path])
+  @@index([createdAt])
+  @@map("import_blob_parts")
+}
+
 model Contact {
   id                 String              @id @default(cuid())
   email              String              @unique @db.VarChar(320)

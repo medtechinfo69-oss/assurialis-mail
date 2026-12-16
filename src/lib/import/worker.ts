@@ -1,8 +1,9 @@
 import { ImportChunkStatus, ImportStatus } from '@prisma/client';
-import { del, head, put } from '@vercel/blob';
 import { prisma } from '@/lib/prisma';
 import { decryptBuffer, decryptSecret, encryptBuffer } from '@/lib/security';
 import { enqueueImport } from '@/lib/qstash';
+import { hasQStashConfigured } from '@/lib/campaign-queue';
+import { deleteEncryptedBlobs, readEncryptedBlob, writeEncryptedBlob } from './storage';
 import { parseSpreadsheetRows, mapSpreadsheetRows, splitIntoBatches, type ColumnMap, type ImportRow } from './parse';
 import { validateRows } from './validate';
 
@@ -10,20 +11,7 @@ const CHUNK_SIZE = Math.max(100, Math.min(1000, Number(process.env.IMPORT_BATCH_
 
 type ImportChunkRows = ImportRow[];
 
-function blobToken() {
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
-  if (!token) throw new Error('BLOB_READ_WRITE_TOKEN est manquant.');
-  return token;
-}
-
-async function fetchBlob(path: string) {
-  const metadata = await head(path, { token: blobToken() });
-  const response = await fetch(metadata.url, { cache: 'no-store' });
-  if (!response.ok) throw new Error(`Impossible de lire le fichier Blob (${response.status}).`);
-  return Buffer.from(await response.arrayBuffer());
-}
-
-export async function prepareImport(jobId: string) {
+export async function prepareImport(jobId: string, options: { skipEnqueue?: boolean } = {}) {
   const job = await prisma.importJob.findUnique({ where: { id: jobId } });
   if (!job || job.status === 'CANCELLED' || job.status === 'COMPLETED' || job.status === 'FAILED' || job.status === 'PROCESSING') return;
   if (!job.consentSource || !job.consentAt) throw new Error('Source et date du consentement requis.');
@@ -34,7 +22,7 @@ export async function prepareImport(jobId: string) {
   if (!asset) throw new Error('Le fichier chiffré est introuvable dans le stockage.');
 
   const key = decryptSecret(job.sourceKeyEnc);
-  const encryptedSource = await fetchBlob(job.sourcePath);
+  const encryptedSource = await readEncryptedBlob(job.sourcePath, asset.url);
   const clearSource = decryptBuffer(key, encryptedSource);
   const rows = parseSpreadsheetRows(clearSource, job.originalName);
   const dataRows = mapSpreadsheetRows(rows, job.columnMap as unknown as ColumnMap);
@@ -53,14 +41,7 @@ export async function prepareImport(jobId: string) {
     const chunkRows = chunks[index]!;
     const chunkPath = `imports/${job.id}/chunk-${index}.enc`;
     const encryptedChunk = encryptBuffer(key, Buffer.from(JSON.stringify(chunkRows), 'utf8'));
-    await put(chunkPath, encryptedChunk, {
-      access: 'public',
-      token: blobToken(),
-      contentType: 'application/octet-stream',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      cacheControlMaxAge: 60,
-    });
+    await writeEncryptedBlob(chunkPath, encryptedChunk, job.ownerId);
     await prisma.importChunk.upsert({
       where: { jobId_index: { jobId: job.id, index } },
       update: { rowStart: chunkRows[0]?.rowNumber ?? 0, rowEnd: chunkRows.at(-1)?.rowNumber ?? 0, chunkPath, rowCount: chunkRows.length },
@@ -72,20 +53,22 @@ export async function prepareImport(jobId: string) {
     where: { id: job.id, status: { in: ['QUEUED', 'PREPARING'] } },
     data: { status: ImportStatus.PROCESSING, totalRows: dataRows.length, totalChunks: chunks.length },
   });
-  if (started.count) await enqueueImport('/api/jobs/import/chunk', { jobId: job.id, chunkIndex: 0 });
+  if (started.count && !options.skipEnqueue && hasQStashConfigured()) {
+    await enqueueImport('/api/jobs/import/chunk', { jobId: job.id, chunkIndex: 0 });
+  }
 }
 
 export async function cleanupImportBlobs(jobId: string, sourcePath: string) {
   const chunks = await prisma.importChunk.findMany({ where: { jobId }, select: { chunkPath: true } });
   const paths = Array.from(new Set([sourcePath, ...chunks.map((chunk) => chunk.chunkPath)]));
   if (paths.length) {
-    try { await del(paths, { token: blobToken() }); }
-    catch (error) { console.warn('Import Blob cleanup deferred:', error instanceof Error ? error.message : error); }
+    try { await deleteEncryptedBlobs(paths); }
+    catch (error) { console.warn('Import storage cleanup deferred:', error instanceof Error ? error.message : error); }
   }
   await prisma.uploadedAsset.deleteMany({ where: { path: sourcePath } });
 }
 
-async function publishNextOrFinish(jobId: string) {
+async function publishNextOrFinish(jobId: string, options: { skipEnqueue?: boolean } = {}) {
   const job = await prisma.importJob.findUnique({ where: { id: jobId } });
   if (!job || job.status === 'CANCELLED' || job.status === 'FAILED') return;
   const [completedCount, next] = await Promise.all([
@@ -103,10 +86,12 @@ async function publishNextOrFinish(jobId: string) {
     }
     return;
   }
-  if (next) await enqueueImport('/api/jobs/import/chunk', { jobId, chunkIndex: next.index });
+  if (next && !options.skipEnqueue && hasQStashConfigured()) {
+    await enqueueImport('/api/jobs/import/chunk', { jobId, chunkIndex: next.index });
+  }
 }
 
-export async function processImportChunk(jobId: string, chunkIndex: number) {
+export async function processImportChunk(jobId: string, chunkIndex: number, options: { skipEnqueue?: boolean } = {}) {
   const chunk = await prisma.importChunk.findUnique({
     where: { jobId_index: { jobId, index: chunkIndex } },
     include: { job: true },
@@ -114,12 +99,12 @@ export async function processImportChunk(jobId: string, chunkIndex: number) {
   if (!chunk) throw new Error('Lot d’import introuvable.');
   if (chunk.job.status === 'CANCELLED' || chunk.job.status === 'FAILED') return;
   if (chunk.status === 'COMPLETED') {
-    await publishNextOrFinish(jobId);
+    await publishNextOrFinish(jobId, options);
     return;
   }
 
   const key = decryptSecret(chunk.job.sourceKeyEnc);
-  const encryptedChunk = await fetchBlob(chunk.chunkPath);
+  const encryptedChunk = await readEncryptedBlob(chunk.chunkPath);
   const clearChunk = decryptBuffer(key, encryptedChunk);
   const rows = JSON.parse(clearChunk.toString('utf8')) as ImportChunkRows;
   if (!Array.isArray(rows)) throw new Error('Contenu de lot invalide.');
@@ -228,12 +213,32 @@ export async function processImportChunk(jobId: string, chunkIndex: number) {
     } });
   }, { timeout: 25_000, maxWait: 5_000 });
 
-  await publishNextOrFinish(jobId);
+  await publishNextOrFinish(jobId, options);
+}
+
+export async function runImportPipeline(jobId: string) {
+  try {
+    await prepareImport(jobId, { skipEnqueue: true });
+    for (let guard = 0; guard < 200; guard += 1) {
+      const next = await prisma.importChunk.findFirst({
+        where: { jobId, status: 'PENDING' },
+        orderBy: { index: 'asc' },
+        select: { index: true },
+      });
+      if (!next) break;
+      await processImportChunk(jobId, next.index, { skipEnqueue: true });
+    }
+    await publishNextOrFinish(jobId, { skipEnqueue: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Erreur lors du traitement de l’import.';
+    console.error('Direct import pipeline error:', message);
+    await failImport(jobId, message);
+  }
 }
 
 export async function failImport(jobId: string, message: string) {
   await prisma.importJob.updateMany({
-    where: { id: jobId, status: { in: ['QUEUED', 'PREPARING'] } },
+    where: { id: jobId, status: { in: ['QUEUED', 'PREPARING', 'PROCESSING'] } },
     data: { status: ImportStatus.FAILED, errorMessage: message.slice(0, 1000) },
   });
 }

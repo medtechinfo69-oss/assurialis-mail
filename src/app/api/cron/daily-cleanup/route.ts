@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server';
-import { del } from '@vercel/blob';
 import { prisma } from '@/lib/prisma';
 import { hasCronAuthorization } from '@/lib/cron-auth';
+import { deleteEncryptedBlobs } from '@/lib/import/storage';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 
 export async function GET(request: Request) {
   if (!hasCronAuthorization(request)) return NextResponse.json({ error: 'Non autorisé.' }, { status: 401 });
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
-  if (!token) return NextResponse.json({ ok: true, skipped: 'BLOB_READ_WRITE_TOKEN absent' });
   const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const staleJobs = await prisma.importJob.findMany({
     where: { updatedAt: { lt: cutoff }, status: { in: ['QUEUED', 'PREPARING', 'PROCESSING', 'FAILED', 'CANCELLED'] } },
@@ -29,7 +27,7 @@ export async function GET(request: Request) {
     const chunks = await prisma.importChunk.findMany({ where: { jobId: job.id }, select: { chunkPath: true } });
     const paths = Array.from(new Set([job.sourcePath, ...chunks.map((chunk) => chunk.chunkPath)]));
     try {
-      if (paths.length) await del(paths, { token });
+      if (paths.length) await deleteEncryptedBlobs(paths);
       await prisma.uploadedAsset.deleteMany({ where: { path: job.sourcePath } });
       cleanedJobs += 1;
     } catch (error) {
@@ -43,12 +41,20 @@ export async function GET(request: Request) {
     const jobExists = await prisma.importJob.findFirst({ where: { sourcePath: asset.path }, select: { id: true } });
     if (jobExists) continue;
     try {
-      await del(asset.path, { token });
+      await deleteEncryptedBlobs([asset.path]);
       await prisma.uploadedAsset.delete({ where: { id: asset.id } });
       deletedOrphans += 1;
     } catch (error) {
-      console.warn(`Orphan Blob cleanup deferred:`, error instanceof Error ? error.message : error);
+      console.warn('Orphan asset cleanup deferred:', error instanceof Error ? error.message : error);
     }
   }
-  return NextResponse.json({ ok: true, scanned: staleJobs.length, cleanedJobs, deletedOrphans });
+
+  const staleParts = await prisma.importBlobPart.deleteMany({ where: { createdAt: { lt: cutoff } } });
+  return NextResponse.json({
+    ok: true,
+    scanned: staleJobs.length,
+    cleanedJobs,
+    deletedOrphans,
+    deletedStaleParts: staleParts.count,
+  });
 }

@@ -20,11 +20,14 @@ export async function GET() {
     const accounts = await prisma.smtpAccount.findMany({
       orderBy: [{ isDefault: 'desc' }, { isEnabled: 'desc' }, { createdAt: 'desc' }],
     });
-    return NextResponse.json({
-      envStatus: getEnvSmtpStatus(),
-      accounts: accounts.map(toSafeSmtpAccount),
-      presets: SMTP_PRESETS,
-    });
+    return NextResponse.json(
+      {
+        envStatus: getEnvSmtpStatus(),
+        accounts: accounts.map(toSafeSmtpAccount),
+        presets: SMTP_PRESETS,
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   } catch (error) {
     console.error('SMTP settings load failed:', error instanceof Error ? error.message : 'unknown');
     return NextResponse.json({

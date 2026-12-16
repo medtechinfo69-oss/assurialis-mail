@@ -105,19 +105,41 @@ export function ImportWizard() {
     try {
       const encrypted = await encryptFileForUpload(file);
       const pathname = `imports/${crypto.randomUUID()}.enc`;
-      const blob = await upload(pathname, encrypted.blob, {
-        access: 'public',
-        handleUploadUrl: '/api/imports/upload',
-        contentType: 'application/octet-stream',
-        multipart: encrypted.blob.size > 5 * 1024 * 1024,
-        onUploadProgress: (event) => setUploadProgress(Math.max(1, Math.min(99, event.percentage))),
-      });
+      const modeRes = await fetch('/api/imports/upload', { cache: 'no-store' });
+      const modeData = await modeRes.json().catch(() => ({})) as { mode?: string; partBytes?: number };
+
+      let uploadedPath = pathname;
+      if (modeData.mode === 'vercel-blob') {
+        const blob = await upload(pathname, encrypted.blob, {
+          access: 'public',
+          handleUploadUrl: '/api/imports/upload',
+          contentType: 'application/octet-stream',
+          multipart: encrypted.blob.size > 5 * 1024 * 1024,
+          onUploadProgress: (event) => setUploadProgress(Math.max(1, Math.min(99, event.percentage))),
+        });
+        uploadedPath = blob.pathname;
+      } else {
+        const partBytes = modeData.partBytes && modeData.partBytes > 0 ? modeData.partBytes : 2 * 1024 * 1024;
+        const totalParts = Math.max(1, Math.ceil(encrypted.blob.size / partBytes));
+        for (let partIndex = 0; partIndex < totalParts; partIndex += 1) {
+          const slice = encrypted.blob.slice(partIndex * partBytes, Math.min(encrypted.blob.size, (partIndex + 1) * partBytes));
+          const form = new FormData();
+          form.append('path', pathname);
+          form.append('partIndex', String(partIndex));
+          form.append('totalParts', String(totalParts));
+          form.append('chunk', slice, `part-${partIndex}.enc`);
+          const upRes = await fetch('/api/imports/upload', { method: 'POST', body: form });
+          const upData = await upRes.json().catch(() => ({})) as { error?: string };
+          if (!upRes.ok) throw new Error(upData.error ?? 'Échec du téléversement du fragment chiffré.');
+          setUploadProgress(Math.max(1, Math.min(99, Math.round(((partIndex + 1) / totalParts) * 100))));
+        }
+      }
       setUploadProgress(100);
       const response = await fetch('/api/imports', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          sourcePath: blob.pathname,
+          sourcePath: uploadedPath,
           originalName: file.name,
           fileKey: encrypted.keyBase64,
           sourceIv: encrypted.ivBase64,

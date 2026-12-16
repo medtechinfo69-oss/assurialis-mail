@@ -6,9 +6,12 @@ import { motion } from 'framer-motion';
 import { signOut } from 'next-auth/react';
 import {
   AlertTriangle,
+  Activity,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Database,
   ExternalLink,
   Eye,
   EyeOff,
@@ -47,7 +50,58 @@ type EnvStatus = {
   qstashConfigured: boolean;
   webhookConfigured: boolean;
   blobConfigured: boolean;
+  storageMode?: "vercel-blob" | "postgres-encrypted";
   spfInclude: string | null;
+};
+
+type DiagnosticsResponse = {
+  checkedAt: string;
+  webhook: {
+    configured: boolean;
+    endpointUrl: string;
+    totalEvents: number;
+    delivered: number;
+    bounced: number;
+    complained: number;
+    lastEventAt: string | null;
+    lastVerifiedAt: string | null;
+    recentEvents: Array<{
+      id: string;
+      type: string;
+      email: string;
+      campaignName: string;
+      reason: string | null;
+      occurredAt: string;
+    }>;
+  };
+  storage: {
+    ready: boolean;
+    mode: "vercel-blob" | "postgres-encrypted";
+    activeAssets: number;
+    storedAssetBytes: number;
+    blobParts: number;
+    blobPartBytes: number;
+    totalImportJobs: number;
+    completedImportJobs: number;
+    activeImportJobs: number;
+    failedImportJobs: number;
+    lastVerifiedAt: string | null;
+    recentImports: Array<{
+      id: string;
+      originalName: string;
+      status: string;
+      totalRows: number;
+      importedCount: number;
+      createdAt: string;
+    }>;
+  };
+  realtimeTotals: {
+    contacts: number;
+    activeContacts: number;
+    bouncedContacts: number;
+    complainedContacts: number;
+    campaigns: number;
+  };
 };
 
 type SettingsResponse = {
@@ -170,6 +224,10 @@ export function SettingsWorkspace() {
   const router = useRouter();
   const [clearingCache, setClearingCache] = useState(false);
   const [lastCacheCleared, setLastCacheCleared] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsResponse | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [testingStorage, setTestingStorage] = useState(false);
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -226,8 +284,66 @@ export function SettingsWorkspace() {
     }
   }, [testTo]);
 
+  const loadDiagnostics = useCallback(async (silent = false) => {
+    if (!silent) setDiagLoading(true);
+    try {
+      const res = await fetch("/api/settings/diagnostics", { cache: "no-store" });
+      if (res.ok) {
+        const json = (await res.json()) as DiagnosticsResponse;
+        setDiagnostics(json);
+      }
+    } catch {
+      if (!silent) toast.error("Impossible de charger les diagnostics temps réel.");
+    } finally {
+      if (!silent) setDiagLoading(false);
+    }
+  }, []);
+
+  async function testWebhookSignature() {
+    setTestingWebhook(true);
+    try {
+      const res = await fetch("/api/settings/webhook/test", { method: "POST" });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; latencyMs?: number };
+      if (!res.ok || !payload.ok) {
+        toast.error(payload.error || "Test webhook échoué.");
+        return;
+      }
+      toast.success("Signature HMAC-SHA256 vérifiée", {
+        description: "Le webhook rejette les signatures invalides (" + (payload.latencyMs ?? 0) + " ms · dry-run sans donnée factice).",
+      });
+      await loadDiagnostics(true);
+    } finally {
+      setTestingWebhook(false);
+    }
+  }
+
+  async function testStorageRoundtrip() {
+    setTestingStorage(true);
+    try {
+      const res = await fetch("/api/settings/storage/test", { method: "POST" });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; mode?: string; latencyMs?: number; bytesVerified?: number };
+      if (!res.ok || !payload.ok) {
+        toast.error(payload.error || "Test du stockage échoué.");
+        return;
+      }
+      toast.success("Stockage chiffré vérifié (lecture/écriture/suppression)", {
+        description: (payload.mode === "vercel-blob" ? "Vercel Blob" : "SQL chiffré") + " · " + (payload.bytesVerified ?? 128) + " o intacts en " + (payload.latencyMs ?? 0) + " ms.",
+      });
+      await loadDiagnostics(true);
+    } finally {
+      setTestingStorage(false);
+    }
+  }
+
   useEffect(() => {
     void load();
+    void loadDiagnostics();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadDiagnostics(true);
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -743,8 +859,8 @@ export function SettingsWorkspace() {
           <EnvPill label="Mot de passe SMTP" value={env?.passwordSet ? 'Configuré · protégé' : 'Manquant'} ok={Boolean(env?.passwordSet)} />
           <EnvPill label="APP_URL HTTPS" value={env?.appUrlReady ? 'Configuré' : 'À définir'} ok={Boolean(env?.appUrlReady)} />
           <EnvPill label="Mode d’envoi" value={env?.qstashConfigured ? 'QStash actif' : 'Direct immédiat'} ok optional />
-          <EnvPill label="Webhook rebonds" value={env?.webhookConfigured ? 'Protégé' : 'Optionnel'} ok={Boolean(env?.webhookConfigured)} optional />
-          <EnvPill label="Stockage imports" value={env?.blobConfigured ? 'Vercel Blob prêt' : 'Optionnel'} ok={Boolean(env?.blobConfigured)} optional />
+          <EnvPill label="Webhook rebonds" value={env?.webhookConfigured ? 'Protégé · Actif' : 'À configurer'} ok={Boolean(env?.webhookConfigured)} optional />
+          <EnvPill label="Stockage imports" value={env?.storageMode === 'vercel-blob' ? 'Vercel Blob prêt' : 'SQL chiffré prêt'} ok={Boolean(env?.blobConfigured)} optional />
         </div>
 
         {env?.smtpReady && (
@@ -766,6 +882,126 @@ export function SettingsWorkspace() {
         )}
       </section>
 
+
+      {/* Real-Time Webhook & Storage Diagnostics */}
+      <section className="card-surface settings-card diag-card">
+        <div className="settings-card-head">
+          <div>
+            <span className="eyebrow text-teal">TEMPS RÉEL · BASE LIVE</span>
+            <h2>Webhook rebonds &amp; Stockage imports</h2>
+            <p>
+              Données réelles lues directement en base PostgreSQL (rafraîchissement auto toutes les 15 s)
+              {diagnostics?.checkedAt ? " · Mis à jour à " + new Intl.DateTimeFormat("fr-FR", { timeStyle: "medium" }).format(new Date(diagnostics.checkedAt)) : ""}
+            </p>
+          </div>
+          <button type="button" className="button-secondary diag-refresh-btn" onClick={() => void loadDiagnostics()} disabled={diagLoading}>
+            {diagLoading ? <LoaderCircle size={14} className="campaign-spin" /> : <Activity size={14} />}
+            Actualiser
+          </button>
+        </div>
+
+        <div className="diag-grid">
+          <div className="diag-panel">
+            <div className="diag-panel-head">
+              <div>
+                <strong>Webhook rebonds (HMAC-SHA256)</strong>
+                <small>Réception des événements livrés, rebonds et plaintes en direct</small>
+              </div>
+              <span className={diagnostics?.webhook.configured ? "diag-badge diag-badge-ok" : "diag-badge diag-badge-warn"}>
+                {diagnostics?.webhook.configured ? "Actif · Protégé" : "Non configuré"}
+              </span>
+            </div>
+
+            <div className="diag-endpoint">
+              <code>{diagnostics?.webhook.endpointUrl || "https://assurialis-mail.vercel.app/api/webhooks/mail"}</code>
+              <button
+                type="button"
+                className="diag-copy-btn"
+                onClick={() => {
+                  const url = diagnostics?.webhook.endpointUrl || "https://assurialis-mail.vercel.app/api/webhooks/mail";
+                  void navigator.clipboard.writeText(url).then(() => toast.success("URL du webhook copiée."));
+                }}
+              >
+                <Copy size={13} /> Copier
+              </button>
+            </div>
+
+            <div className="diag-stats">
+              <div><span>Total reçus</span><strong>{diagnostics ? diagnostics.webhook.totalEvents.toLocaleString("fr-FR") : "—"}</strong></div>
+              <div><span>Livrés</span><strong>{diagnostics ? diagnostics.webhook.delivered.toLocaleString("fr-FR") : "—"}</strong></div>
+              <div><span>Rebonds</span><strong>{diagnostics ? diagnostics.webhook.bounced.toLocaleString("fr-FR") : "—"}</strong></div>
+              <div><span>Plaintes</span><strong>{diagnostics ? diagnostics.webhook.complained.toLocaleString("fr-FR") : "—"}</strong></div>
+            </div>
+
+            <div className="diag-meta">
+              <span>Dernier événement : {diagnostics?.webhook.lastEventAt ? formatDate(diagnostics.webhook.lastEventAt) : "Aucun événement reçu"}</span>
+              <span>Dernier contrôle HMAC : {diagnostics?.webhook.lastVerifiedAt ? formatDate(diagnostics.webhook.lastVerifiedAt) : "Jamais testé"}</span>
+            </div>
+
+            {diagnostics && diagnostics.webhook.recentEvents.length > 0 && (
+              <div className="diag-events">
+                {diagnostics.webhook.recentEvents.map((ev) => (
+                  <div key={ev.id} className="diag-event-row">
+                    <span className="diag-event-type">{ev.type}</span>
+                    <span className="diag-event-email" title={ev.email}>{ev.email}</span>
+                    <small>{formatDate(ev.occurredAt)}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button type="button" className="button-secondary" onClick={() => void testWebhookSignature()} disabled={testingWebhook || !diagnostics?.webhook.configured}>
+              {testingWebhook ? <LoaderCircle size={14} className="campaign-spin" /> : <ShieldCheck size={14} />}
+              Tester la signature HMAC
+            </button>
+          </div>
+
+          <div className="diag-panel">
+            <div className="diag-panel-head">
+              <div>
+                <strong>Stockage imports chiffré (AES-256)</strong>
+                <small>
+                  {diagnostics?.storage.mode === "vercel-blob"
+                    ? "Moteur actif : Vercel Blob"
+                    : "Moteur actif : PostgreSQL Supabase chiffré (sans jeton externe)"}
+                </small>
+              </div>
+              <span className="diag-badge diag-badge-ok">
+                {diagnostics?.storage.mode === "vercel-blob" ? "Vercel Blob" : "SQL chiffré"}
+              </span>
+            </div>
+
+            <div className="diag-stats">
+              <div><span>Fichiers actifs</span><strong>{diagnostics ? diagnostics.storage.activeAssets.toLocaleString("fr-FR") : "—"}</strong></div>
+              <div><span>Volume temp.</span><strong>{diagnostics ? Math.round((diagnostics.storage.blobPartBytes || diagnostics.storage.storedAssetBytes) / 1024).toLocaleString("fr-FR") + " Ko" : "—"}</strong></div>
+              <div><span>Imports réussis</span><strong>{diagnostics ? diagnostics.storage.completedImportJobs.toLocaleString("fr-FR") : "—"}</strong></div>
+              <div><span>En cours</span><strong>{diagnostics ? diagnostics.storage.activeImportJobs.toLocaleString("fr-FR") : "—"}</strong></div>
+            </div>
+
+            <div className="diag-meta">
+              <span>Total imports : {diagnostics ? diagnostics.storage.totalImportJobs.toLocaleString("fr-FR") : "—"} · Échecs : {diagnostics ? diagnostics.storage.failedImportJobs.toLocaleString("fr-FR") : "—"}</span>
+              <span>Dernier contrôle I/O : {diagnostics?.storage.lastVerifiedAt ? formatDate(diagnostics.storage.lastVerifiedAt) : "Jamais testé"}</span>
+            </div>
+
+            {diagnostics && diagnostics.storage.recentImports.length > 0 && (
+              <div className="diag-events">
+                {diagnostics.storage.recentImports.map((imp) => (
+                  <div key={imp.id} className="diag-event-row">
+                    <span className="diag-event-type">{imp.status}</span>
+                    <span className="diag-event-email" title={imp.originalName}>{imp.originalName}</span>
+                    <small>{imp.importedCount.toLocaleString("fr-FR")} / {imp.totalRows.toLocaleString("fr-FR")}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button type="button" className="button-secondary" onClick={() => void testStorageRoundtrip()} disabled={testingStorage}>
+              {testingStorage ? <LoaderCircle size={14} className="campaign-spin" /> : <Database size={14} />}
+              Tester lecture / écriture
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Performance & Cache Clear Card */}
       <section className="card-surface settings-card cache-card">
