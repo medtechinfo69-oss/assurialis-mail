@@ -319,24 +319,24 @@ export function analyzeSpamRisk(input: SpamAnalysisInput): SpamAnalysisResult {
     });
   } else if (input.isConsumerMailbox) {
     push({
-      id: 'dns-auth', category: 'Authentification', label: 'Boîte personnelle détectée (ex. Gmail)',
-      status: 'warn', impact: -10,
-      detail: 'Idéal pour les tests et petits envois (< 400/jour), mais moins fiable pour les campagnes marketing de masse.',
-      suggestion: 'Pour de gros volumes, utilisez un domaine personnalisé vérifié (Brevo, OVH, Workspace ou Amazon SES).',
+      id: 'dns-auth', category: 'Authentification', label: 'Boîte e-mail directe (Gmail / Outlook / Yahoo)',
+      status: 'warn', impact: -6,
+      detail: 'Idéal sans domaine personnel jusqu’à ~300–400 e-mails/jour par boîte.',
+      suggestion: 'Ajoutez plusieurs comptes dans « Comptes d’envoi » pour répartir vos envois automatiquement (rotation SMTP).',
     });
   } else if (input.hasSmtpAccount) {
     push({
       id: 'dns-auth', category: 'Authentification', label: 'Compte SMTP configuré',
-      status: 'warn', impact: -4,
-      detail: 'Pensez à vérifier SPF, DKIM et DMARC de votre domaine dans « Domaines & expéditeurs ».',
-      suggestion: 'Lancez un contrôle DNS avant une campagne importante.',
+      status: 'pass', impact: 0,
+      detail: 'Votre serveur SMTP est prêt. Gardez un rythme d’envoi progressif pour préserver votre réputation.',
+      suggestion: null,
     });
   } else if (input.senderDomainVerified === false) {
     push({
-      id: 'dns-auth', category: 'Authentification', label: 'Domaine non encore vérifié',
-      status: 'warn', impact: -12,
-      detail: 'Sans SPF/DKIM/DMARC vérifiés, Gmail et Outlook classent plus facilement en spam.',
-      suggestion: 'Finalisez la vérification dans « Domaines & expéditeurs ».',
+      id: 'dns-auth', category: 'Authentification', label: 'Expéditeur SMTP à vérifier',
+      status: 'warn', impact: -8,
+      detail: 'Pensez à tester votre compte d’envoi dans « Comptes d’envoi » avant une grande campagne.',
+      suggestion: 'Utilisez le bouton de test dans Paramètres → Comptes d’envoi.',
     });
   }
 

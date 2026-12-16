@@ -1,7 +1,5 @@
-import { DomainsWorkspace } from '@/components/domains/domains-workspace';
-
-export const metadata = { title: 'Domaines & expéditeurs' };
+import { redirect } from 'next/navigation';
 
 export default function DomainsPage() {
-  return <DomainsWorkspace />;
+  redirect('/settings');
 }

@@ -81,7 +81,9 @@ type WorkspaceData = {
   templates: EmailTemplate[];
   lists: { id: string; name: string; memberCount: number }[];
   segments: { id: string; name: string }[];
-  readiness: { provider: string; ready: boolean; checks: CampaignReadinessCheck[] };
+  envSmtp?: { fromEmail: string; host: string; dailyLimit: number } | null;
+  totalDailyCapacity?: number;
+  readiness: { provider: string; ready: boolean; directMode?: boolean; checks: CampaignReadinessCheck[] };
   warmup: { enabled: boolean; startedAt: string | null; hourlyLimit: number } | null;
 };
 
@@ -191,12 +193,16 @@ export function CampaignsWorkspace() {
   const selectedSender = data?.senders.find((sender) => sender.id === draft?.senderId) ?? null;
   const selectedSmtpAccount = data?.smtpAccounts?.find((account) => account.id === draft?.smtpAccountId) ?? null;
   const baseQueueReady = (data?.readiness.checks ?? [])
-    .filter((check) => check.key === 'origin' || check.key === 'queue')
+    .filter((check) => check.key === 'origin')
     .every((check) => !check.required || check.ready);
+  const enabledSmtpCount = (data?.smtpAccounts ?? []).filter((a) => a.isEnabled).length;
+  const hasAutoRotatePool = enabledSmtpCount > 0 || Boolean(data?.envSmtp);
   const globalChecks = (data?.readiness.checks ?? []).filter((check) => check.key !== 'sender' && check.key !== 'domain' && check.key !== 'from');
   const canSend = selectedSmtpAccount
     ? Boolean(selectedSmtpAccount.isEnabled && baseQueueReady)
-    : (globalChecks.filter((check) => check.required).every((check) => check.ready) && Boolean(selectedSender?.ready));
+    : selectedSender
+      ? Boolean(selectedSender.ready && baseQueueReady)
+      : Boolean(hasAutoRotatePool && baseQueueReady);
   const filteredCampaigns = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('fr');
     return (data?.campaigns ?? []).filter((campaign) => {
@@ -238,7 +244,7 @@ export function CampaignsWorkspace() {
       subject: template.subject,
       preheader: template.preheader,
       senderId: '',
-      smtpAccountId: data?.smtpAccounts?.find((a) => a.isEnabled)?.id ?? '',
+      smtpAccountId: '',
       templateId: template.id,
       templateName: template.name,
       audience: { type: 'all' },
@@ -458,7 +464,7 @@ export function CampaignsWorkspace() {
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-subject">Objet de l’e-mail</label><input id="campaign-subject" required maxLength={255} value={draft.subject} onChange={(event) => updateDraft('subject', event.target.value)} /></div>
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-preheader">Pré-en-tête</label><input id="campaign-preheader" maxLength={255} value={draft.preheader} onChange={(event) => updateDraft('preheader', event.target.value)} placeholder="Courte phrase affichée après l’objet" /></div>
                 <div className="form-field campaign-field-wide">
-                  <label htmlFor="campaign-sender">Expéditeur (multi-comptes SMTP ou domaine vérifié)</label>
+                  <label htmlFor="campaign-sender">Expéditeur (sans domaine requis · multi-comptes)</label>
                   <div className="campaign-select-wrap">
                     <select
                       id="campaign-sender"
@@ -474,21 +480,14 @@ export function CampaignsWorkspace() {
                         }
                       }}
                     >
-                      <option value="">Choisir un expéditeur</option>
+                      <option value="">
+                        Rotation automatique — tous mes comptes actifs ({(data?.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} e-mails/j)
+                      </option>
                       {(data?.smtpAccounts?.length ?? 0) > 0 && (
-                        <optgroup label="Comptes SMTP directs">
+                        <optgroup label="Choisir un compte SMTP précis">
                           {(data?.smtpAccounts ?? []).map((account) => (
                             <option key={account.id} value={`smtp:${account.id}`}>
-                              {account.fromName} · {account.fromEmail} ({account.label}){account.isEnabled ? '' : ' · désactivé'}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {(data?.senders?.length ?? 0) > 0 && (
-                        <optgroup label="Identités de domaines vérifiés">
-                          {(data?.senders ?? []).map((sender) => (
-                            <option key={sender.id} value={`sender:${sender.id}`}>
-                              {sender.displayName} · {sender.email}{sender.ready ? '' : ' · à vérifier'}
+                              {account.fromName} · {account.fromEmail} ({account.dailyLimit}/j){account.isEnabled ? '' : ' · désactivé'}
                             </option>
                           ))}
                         </optgroup>
@@ -499,18 +498,16 @@ export function CampaignsWorkspace() {
                   {selectedSmtpAccount && (
                     <small className={selectedSmtpAccount.isEnabled ? 'campaign-field-help campaign-field-ok' : 'campaign-field-help'}>
                       {selectedSmtpAccount.isEnabled
-                        ? `Envoi direct via ${selectedSmtpAccount.host} (plafond ${selectedSmtpAccount.dailyLimit}/j)${selectedSmtpAccount.isConsumer ? ' · boîte personnelle.' : '.'}`
-                        : 'Ce compte SMTP est désactivé dans Paramètres.'}
-                    </small>
-                  )}
-                  {selectedSender && (
-                    <small className={selectedSender.ready ? 'campaign-field-help campaign-field-ok' : 'campaign-field-help'}>
-                      {selectedSender.ready ? `Expéditeur et domaine ${selectedSender.domain.domain} vérifiés.` : `Expéditeur ${selectedSender.status === 'VERIFIED' ? 'confirmé' : 'non confirmé'} · vérification SMTP du domaine requise.`}
+                        ? `Envoi direct via ${selectedSmtpAccount.host} (plafond ${selectedSmtpAccount.dailyLimit}/j).`
+                        : 'Ce compte SMTP est désactivé dans Comptes d’envoi.'}
                     </small>
                   )}
                   {!selectedSender && !selectedSmtpAccount && (
-                    <small className="campaign-field-help">
-                      Ajoutez plusieurs adresses d’envoi (Gmail, Workspace, Brevo, OVH…) dans <Link href="/settings" style={{ color: '#0FA3B1', fontWeight: 700 }}>Paramètres</Link>.
+                    <small className="campaign-field-help campaign-field-ok">
+                      {hasAutoRotatePool
+                        ? `Rotation automatique active (${enabledSmtpCount ? `${enabledSmtpCount} compte(s) SMTP` : data?.envSmtp?.fromEmail ?? 'SMTP serveur'}). Ajoutez d’autres boîtes dans `
+                        : 'Ajoutez un compte Gmail/Outlook/Brevo dans '}
+                      <Link href="/settings" style={{ color: '#0FA3B1', fontWeight: 700 }}>Comptes d’envoi</Link> pour augmenter votre volume quotidien.
                     </small>
                   )}
                 </div>
@@ -561,16 +558,16 @@ export function CampaignsWorkspace() {
           <section className="campaign-launch-modal card-surface" role="dialog" aria-modal="true" aria-labelledby="campaign-launch-title">
             <button type="button" className="campaign-modal-close" onClick={() => setLaunchOpen(false)} aria-label="Fermer"><X size={17} /></button>
             <span className="campaign-modal-icon"><Send size={19} /></span><span className="eyebrow text-teal">DERNIÈRE VÉRIFICATION</span><h2 id="campaign-launch-title">Programmer cette campagne</h2>
-            <div className="campaign-launch-summary"><strong>{draft.name}</strong><span>{draft.subject}</span><small>{eligibleCount?.toLocaleString('fr-FR')} contact{eligibleCount === 1 ? '' : 's'} estimé{eligibleCount === 1 ? '' : 's'} · {selectedSender?.email ?? 'aucun expéditeur'}</small></div>
-            <div className="campaign-schedule-choice"><label className={scheduleMode === 'now' ? 'selected' : ''}><input type="radio" name="campaign-schedule" checked={scheduleMode === 'now'} onChange={() => setScheduleMode('now')} /><span><Send size={15} /><strong>Envoyer dès que possible</strong><small>La file de délivrabilité appliquera les limites de warm-up.</small></span></label><label className={scheduleMode === 'later' ? 'selected' : ''}><input type="radio" name="campaign-schedule" checked={scheduleMode === 'later'} onChange={() => setScheduleMode('later')} /><span><CalendarClock size={15} /><strong>Programmer une date</strong><small>La préparation de l’audience commence immédiatement.</small></span></label></div>
+            <div className="campaign-launch-summary"><strong>{draft.name}</strong><span>{draft.subject}</span><small>{eligibleCount?.toLocaleString('fr-FR')} contact{eligibleCount === 1 ? '' : 's'} estimé{eligibleCount === 1 ? '' : 's'} · {selectedSmtpAccount ? selectedSmtpAccount.fromEmail : selectedSender ? selectedSender.email : 'Rotation automatique SMTP'}</small></div>
+            <div className="campaign-schedule-choice"><label className={scheduleMode === 'now' ? 'selected' : ''}><input type="radio" name="campaign-schedule" checked={scheduleMode === 'now'} onChange={() => setScheduleMode('now')} /><span><Send size={15} /><strong>Envoyer dès que possible</strong><small>Envoi direct multi-comptes immédiat (sans domaine ni QStash requis).</small></span></label><label className={scheduleMode === 'later' ? 'selected' : ''}><input type="radio" name="campaign-schedule" checked={scheduleMode === 'later'} onChange={() => setScheduleMode('later')} /><span><CalendarClock size={15} /><strong>Programmer une date</strong><small>La préparation de l’audience commence immédiatement.</small></span></label></div>
             {scheduleMode === 'later' && <div className="form-field campaign-schedule-field"><label htmlFor="campaign-schedule-date">Date et heure · heure locale du navigateur</label><input id="campaign-schedule-date" type="datetime-local" min={dateTimeLocalMin()} value={scheduledLocal} onChange={(event) => setScheduledLocal(event.target.value)} /></div>}
             <div className="campaign-readiness-list">
               {globalChecks.filter((check) => check.required).map((check) => <div key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <CircleCheck size={14} /> : <CircleAlert size={14} />}<span>{check.label}</span></div>)}
-              <div className={selectedSender?.ready ? 'ready' : 'missing'}>{selectedSender?.ready ? <CircleCheck size={14} /> : <CircleAlert size={14} />}<span>Expéditeur confirmé et domaine vérifié</span></div>
+              <div className={canSend ? 'ready' : 'missing'}>{canSend ? <CircleCheck size={14} /> : <CircleAlert size={14} />}<span>{selectedSmtpAccount ? `Compte SMTP ${selectedSmtpAccount.fromEmail} prêt` : 'Comptes SMTP actifs prêts (sans domaine requis)'}</span></div>
             </div>
             <label className="campaign-confirm-check"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>Je confirme l’audience et le contenu affichés. Un e-mail ne peut pas être rappelé après acceptation par le serveur SMTP.</span></label>
-            <div className="campaign-modal-actions"><button type="button" className="button-secondary" onClick={() => setLaunchOpen(false)}>Retour</button><button type="button" className="button-primary" disabled={!canSend || !confirmed || saving || eligibleCount === null || eligibleCount < 1 || (scheduleMode === 'later' && !scheduledLocal)} onClick={() => void launchCampaign()}>{saving ? <><LoaderCircle size={14} className="campaign-spin" /> Mise en file…</> : scheduleMode === 'now' ? <><Send size={14} /> Envoyer maintenant</> : <><CalendarClock size={14} /> Programmer</>}</button></div>
-            {!canSend && <p className="campaign-modal-warning">L’envoi reste verrouillé tant que toutes les exigences SMTP, QStash, HTTPS et de vérification ne sont pas satisfaites.</p>}
+            <div className="campaign-modal-actions"><button type="button" className="button-secondary" onClick={() => setLaunchOpen(false)}>Retour</button><button type="button" className="button-primary" disabled={!canSend || !confirmed || saving || eligibleCount === null || eligibleCount < 1 || (scheduleMode === 'later' && !scheduledLocal)} onClick={() => void launchCampaign()}>{saving ? <><LoaderCircle size={14} className="campaign-spin" /> Envoi…</> : scheduleMode === 'now' ? <><Send size={14} /> Envoyer maintenant</> : <><CalendarClock size={14} /> Programmer</>}</button></div>
+            {!canSend && <p className="campaign-modal-warning">Ajoutez au moins un compte Gmail, Outlook, Yahoo ou Brevo actif dans Comptes d’envoi.</p>}
           </section>
         </div>}
       </div>
@@ -583,7 +580,7 @@ export function CampaignsWorkspace() {
     return (
       <div className="page-wrap campaigns-page campaign-detail-page">
         <div className="campaign-detail-top"><button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><a href={`/analytics?campaignId=${encodeURIComponent(detail.id)}`} className="button-secondary button-small"><BarChart3 size={13} /> Analyses détaillées</a><span className={`campaign-status campaign-status-${statusTone(detail.status)}`}>{statusLabel(detail.status)}</span></div></div>
-        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Expéditeur non disponible'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{detail.status === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(detail.status) && <button type="button" className="campaign-cancel-action" disabled={actionBusy} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}</div></div>
+        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Rotation automatique SMTP'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{detail.status === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(detail.status) && <button type="button" className="campaign-cancel-action" disabled={actionBusy} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}</div></div>
         {detail.lastError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{detail.lastError}</span></div>}
         <div className="campaign-metric-grid"><div className="campaign-metric-card card-surface"><span><Users size={16} /></span><strong>{(detail.totalRecipients ?? 0).toLocaleString('fr-FR')}</strong><small>Destinataires admissibles</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong>{(detail.sentCount ?? 0).toLocaleString('fr-FR')}</strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong>{(detail.opens ?? 0).toLocaleString('fr-FR')}</strong><small>Ouvertures observées</small></div><div className="campaign-metric-card card-surface"><span><BarChart3 size={16} /></span><strong>{(detail.clicks ?? 0).toLocaleString('fr-FR')}</strong><small>Clics suivis</small></div></div>
         <div className="campaign-detail-grid"><section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">RÉSULTATS</span><h2>État des destinataires</h2></div><Users size={18} /></div><div className="campaign-status-breakdown">{[['PENDING', 'En attente'], ['SENDING', 'En cours'], ['SENT', 'Acceptés'], ['FAILED', 'Échecs'], ['SKIPPED', 'Exclus'], ['BOUNCED', 'Rebonds'], ['COMPLAINED', 'Plaintes'], ['UNSUBSCRIBED', 'Désinscrits']].map(([key, label]) => <div key={key}><span>{label}</span><strong>{statusCounts[key]?.count ?? detail.deliveryStatuses?.[key] ?? 0}</strong></div>)}</div><p className="campaign-detail-note">Les ouvertures peuvent être comptées plusieurs fois par des relais d’images et ne sont pas une mesure parfaite de lecture. Le statut « accepté » signifie que le serveur SMTP a accepté le message, pas qu’il a atteint la boîte de réception.</p></section>
@@ -598,14 +595,14 @@ export function CampaignsWorkspace() {
       <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 4 · CAMPAGNES</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les signaux de délivrabilité.</p></div><div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Tester score spam</Link><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
       {storageError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{storageError} La migration de campagne doit être appliquée avant d’utiliser cet écran.</span><button type="button" onClick={() => void loadWorkspace()}>Réessayer</button></div>}
       {data && <>
-        <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? 'Configuration prête pour la campagne sélectionnée.' : 'Les envois réels restent verrouillés.'}</strong><span>SMTP générique · cible choisie pour Phase 4 · aucun repli SES. Les campagnes restent en brouillon tant que les exigences ne sont pas remplies.</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>
+        <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? `Prêt à envoyer (${(data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} e-mails/j de capacité).` : 'Ajoutez un compte e-mail pour commencer.'}</strong><span>{canSend ? 'Aucun domaine requis : rotation automatique multi-comptes SMTP active et envoi immédiat disponible.' : 'Connectez Gmail, Outlook, Yahoo ou Brevo dans Comptes d’envoi — aucun domaine nécessaire.'}</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>
         <div className="campaign-top-metrics"><div className="campaign-metric-card card-surface"><span><FileText size={16} /></span><strong>{data.campaigns.length}</strong><small>Campagnes au total</small></div><div className="campaign-metric-card card-surface"><span><Clock3 size={16} /></span><strong>{data.campaigns.filter((item) => ['SCHEDULED', 'SENDING'].includes(item.status)).length}</strong><small>Programmées / actives</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong>{data.campaigns.reduce((sum, item) => sum + item.sentCount, 0).toLocaleString('fr-FR')}</strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong>{data.campaigns.reduce((sum, item) => sum + item.opens, 0).toLocaleString('fr-FR')}</strong><small>Ouvertures observées</small></div></div>
       </>}
       <div className="campaign-library-toolbar"><label className="campaign-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher une campagne…" aria-label="Rechercher une campagne" />{query && <button type="button" onClick={() => setQuery('')} aria-label="Effacer"><X size={13} /></button>}</label><label className="campaign-filter-select"><span>État</span><div className="campaign-select-wrap"><select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}><option value="ALL">Tous</option><option value="DRAFT">Brouillons</option><option value="SCHEDULED">Programmées</option><option value="SENDING">En cours</option><option value="PAUSED">En pause</option><option value="COMPLETED">Terminées</option><option value="FAILED">Échecs</option><option value="CANCELLED">Annulées</option></select><ChevronDown size={13} /></div></label><span className="campaign-result-count">{filteredCampaigns.length} résultat{filteredCampaigns.length === 1 ? '' : 's'}</span></div>
       {loading || loadingDetail ? <div className="campaign-loading"><LoaderCircle size={18} className="campaign-spin" /> Chargement des campagnes…</div> : filteredCampaigns.length ? <div className="campaign-list">{filteredCampaigns.map((campaign) => <article className="campaign-row card-surface" key={campaign.id}>
-        <div className="campaign-row-icon"><Mail size={18} /></div><div className="campaign-row-main"><div className="campaign-row-heading"><h2>{campaign.name}</h2><span className={`campaign-status campaign-status-${statusTone(campaign.status)}`}>{statusLabel(campaign.status)}</span></div><p>{campaign.subject || 'Objet à définir'} <span>·</span> {campaign.sender?.email || 'Aucun expéditeur'}</p><div className="campaign-row-meta"><span>{campaign.totalRecipients.toLocaleString('fr-FR')} destinataires</span><span>{campaign.sentCount.toLocaleString('fr-FR')} acceptés</span><span>{campaign.opens.toLocaleString('fr-FR')} ouvertures</span><span>{campaign.clicks.toLocaleString('fr-FR')} clics</span>{campaign.scheduledAt && <span><CalendarClock size={12} /> {formatDate(campaign.scheduledAt)}</span>}</div>{campaign.lastError && <small className="campaign-row-error">{campaign.lastError}</small>}</div>
+        <div className="campaign-row-icon"><Mail size={18} /></div><div className="campaign-row-main"><div className="campaign-row-heading"><h2>{campaign.name}</h2><span className={`campaign-status campaign-status-${statusTone(campaign.status)}`}>{statusLabel(campaign.status)}</span></div><p>{campaign.subject || 'Objet à définir'} <span>·</span> {campaign.sender?.email || 'Rotation automatique SMTP'}</p><div className="campaign-row-meta"><span>{campaign.totalRecipients.toLocaleString('fr-FR')} destinataires</span><span>{campaign.sentCount.toLocaleString('fr-FR')} acceptés</span><span>{campaign.opens.toLocaleString('fr-FR')} ouvertures</span><span>{campaign.clicks.toLocaleString('fr-FR')} clics</span>{campaign.scheduledAt && <span><CalendarClock size={12} /> {formatDate(campaign.scheduledAt)}</span>}</div>{campaign.lastError && <small className="campaign-row-error">{campaign.lastError}</small>}</div>
         <div className="campaign-row-actions">{campaign.status === 'DRAFT' && <button type="button" className="button-primary button-small" onClick={() => void openCampaign(campaign, 'edit')}><Pencil size={13} /> Modifier</button>}<button type="button" className="button-secondary button-small" onClick={() => void openCampaign(campaign, 'detail')}><BarChart3 size={13} /> Suivi</button>{campaign.status === 'DRAFT' && <button type="button" className="campaign-delete-button" onClick={() => void deleteDraft(campaign)} title="Supprimer le brouillon" aria-label={`Supprimer ${campaign.name}`}><Trash2 size={14} /></button>}{['SCHEDULED', 'SENDING'].includes(campaign.status) && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'pause')} title="Mettre en pause" aria-label="Mettre en pause"><Pause size={14} /></button>}{campaign.status === 'PAUSED' && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'resume')} title="Reprendre" aria-label="Reprendre"><Play size={14} /></button>}</div>
-      </article>)}</div> : <div className="campaign-empty card-surface"><span><Send size={23} /></span><h2>{data?.campaigns.length ? 'Aucune campagne correspondante' : 'Votre première campagne commence ici'}</h2><p>{data?.campaigns.length ? 'Modifiez les filtres ou la recherche.' : 'Choisissez un modèle et une audience. Les envois restent bloqués tant que SMTP, QStash et l’expéditeur ne sont pas vérifiés.'}</p>{data?.campaigns.length ? <button type="button" className="button-secondary button-small" onClick={() => { setQuery(''); setFilterStatus('ALL'); }}>Effacer les filtres</button> : <button type="button" className="button-primary" onClick={startNew}><Plus size={15} /> Créer une campagne</button>}</div>}
+      </article>)}</div> : <div className="campaign-empty card-surface"><span><Send size={23} /></span><h2>{data?.campaigns.length ? 'Aucune campagne correspondante' : 'Votre première campagne commence ici'}</h2><p>{data?.campaigns.length ? 'Modifiez les filtres ou la recherche.' : 'Choisissez un modèle et une audience. Aucun domaine requis : envoyez immédiatement depuis un ou plusieurs comptes SMTP.'}</p>{data?.campaigns.length ? <button type="button" className="button-secondary button-small" onClick={() => { setQuery(''); setFilterStatus('ALL'); }}>Effacer les filtres</button> : <button type="button" className="button-primary" onClick={startNew}><Plus size={15} /> Créer une campagne</button>}</div>}
       {data?.warmup?.enabled && <p className="campaign-warmup-note"><ShieldCheck size={14} /> Le warm-up est activé : plafond horaire actuel {data.warmup.hourlyLimit.toLocaleString('fr-FR')} envoi(s). Les plafonds sont réservés atomiquement avant chaque tentative SMTP.</p>}
     </div>
   );

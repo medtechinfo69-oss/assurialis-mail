@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowRight, ArrowUpRight, AtSign, BarChart3, Check, ChevronRight,
   CircleHelp, FileUp, HeartHandshake, MailCheck, Plus, ShieldAlert,
-  ShieldCheck, Sparkles, UsersRound, Zap,
+  Sparkles, UsersRound, Zap,
 } from 'lucide-react';
 import { formatDate } from '@/lib/utils';
 
@@ -32,6 +32,7 @@ const initialStats: Stats = {
 
 export function DashboardClient() {
   const [stats, setStats] = useState<Stats>(initialStats);
+  const [smtpSummary, setSmtpSummary] = useState<{ count: number; capacity: number }>({ count: 0, capacity: 0 });
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     fetch('/api/contacts/stats')
@@ -39,17 +40,28 @@ export function DashboardClient() {
       .then(setStats)
       .catch(() => {})
       .finally(() => setLoading(false));
+    fetch('/api/settings/smtp')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!payload) return;
+        const enabled = (Array.isArray(payload.accounts) ? payload.accounts : []).filter((a: { isEnabled?: boolean }) => a.isEnabled);
+        const envReady = Boolean(payload.envStatus?.smtpReady);
+        const envEmail = payload.envStatus?.fromEmail;
+        const envExtra = envReady && !enabled.some((a: { fromEmail?: string }) => a.fromEmail === envEmail) ? 1 : 0;
+        const cap = enabled.reduce((s: number, a: { dailyLimit?: number }) => s + (Number(a.dailyLimit) || 0), 0) + (envExtra ? 400 : 0);
+        setSmtpSummary({ count: enabled.length + envExtra, capacity: cap });
+      })
+      .catch(() => {});
   }, []);
 
   const hasContacts = stats.total > 0;
-  const hasDomain = (stats.domainCount ?? 0) > 0;
-  const hasVerifiedDomain = (stats.verifiedDomainCount ?? 0) > 0;
+  const hasSmtp = smtpSummary.count > 0;
   const hasCampaign = (stats.campaignCount ?? 0) > 0;
   const checks = [
-    { label: 'Ajouter votre domaine ou compte SMTP', detail: 'Configurer Gmail, Workspace, Brevo ou votre domaine', href: '/settings', done: hasDomain, icon: AtSign },
-    { label: 'Vérifier vos DNS', detail: 'SPF, DKIM et DMARC pour une délivrabilité maximale', href: '/domains', done: hasVerifiedDomain, icon: ShieldCheck },
-    { label: 'Importer vos contacts', detail: 'Importer votre première liste CSV ou Excel', href: '/contacts/import', done: hasContacts, icon: FileUp },
-    { label: 'Préparer une campagne', detail: 'Choisir un modèle, tester le score spam et envoyer', href: '/campaigns', done: hasCampaign, icon: MailCheck },
+    { label: 'Configurer vos comptes d’envoi', detail: 'Ajoutez Gmail, Outlook, Yahoo ou Brevo — aucun domaine requis', href: '/settings', done: hasSmtp, icon: AtSign },
+    { label: 'Importer vos contacts', detail: 'Importer votre liste CSV ou Excel (consentements RGPD)', href: '/contacts/import', done: hasContacts, icon: FileUp },
+    { label: 'Vérifier votre score anti-spam', detail: 'Optimiser votre objet et votre contenu pour éviter le spam', href: '/spam-checker', done: hasSmtp && hasContacts, icon: ShieldAlert },
+    { label: 'Envoyer votre campagne', detail: 'Rotation automatique multi-comptes pour envoyer plus d’e-mails', href: '/campaigns', done: hasCampaign, icon: MailCheck },
   ];
   const completed = checks.filter((step) => step.done).length;
 
@@ -82,8 +94,8 @@ export function DashboardClient() {
       <section className="dashboard-metrics">
         <MetricCard icon={UsersRound} label="Contacts au total" value={stats.total} note="Dans votre base RGPD" tint="navy" loading={loading} />
         <MetricCard icon={HeartHandshake} label="Contacts actifs" value={stats.active} note={stats.total ? `${Math.round((stats.active / stats.total) * 100)} % de votre base` : 'Prêts à recevoir vos messages'} tint="teal" loading={loading} />
-        <MetricCard icon={Sparkles} label="Leads engagés" value={stats.hotLeads} note="Score d’engagement élevé" tint="gold" loading={loading} />
-        <MetricCard icon={ShieldCheck} label="À vérifier" value={stats.flagged} note="Adresses de rôle signalées" tint="violet" loading={loading} />
+        <MetricCard icon={AtSign} label="Capacité / jour" value={smtpSummary.capacity} note={`${smtpSummary.count} compte(s) d’envoi actif(s)`} tint="gold" loading={loading} />
+        <MetricCard icon={Sparkles} label="Leads engagés" value={stats.hotLeads} note="Score d’engagement élevé" tint="violet" loading={loading} />
       </section>
 
       {/* Quick Action Modules */}

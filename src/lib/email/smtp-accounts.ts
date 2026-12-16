@@ -1,7 +1,7 @@
 import { Message, SMTPClient } from 'emailjs';
 import { z } from 'zod';
 
-export type SmtpPresetKey = 'gmail' | 'workspace' | 'brevo' | 'ovh' | 'ses' | 'custom';
+export type SmtpPresetKey = 'gmail' | 'outlook' | 'yahoo' | 'workspace' | 'brevo' | 'ovh' | 'ses' | 'custom';
 
 export type SmtpPreset = {
   key: SmtpPresetKey;
@@ -16,12 +16,39 @@ export type SmtpPreset = {
 export const SMTP_PRESETS: SmtpPreset[] = [
   {
     key: 'gmail',
-    label: 'Gmail personnel',
+    label: 'Gmail (sans domaine)',
     host: 'smtp.gmail.com',
     port: 465,
     dailyLimit: 400,
-    note: 'Utilisez un mot de passe d’application Google (16 caractères). Limité à ~500 e-mails/jour.',
+    note: 'Aucun domaine requis. Activez la validation en 2 étapes sur Google puis créez un Mot de passe d’application (16 caractères).',
     isConsumer: true,
+  },
+  {
+    key: 'outlook',
+    label: 'Outlook / Hotmail',
+    host: 'smtp-mail.outlook.com',
+    port: 587,
+    dailyLimit: 300,
+    note: 'Aucun domaine requis. Compatible @outlook.com, @outlook.fr, @hotmail.com, @hotmail.fr, @live.fr.',
+    isConsumer: true,
+  },
+  {
+    key: 'yahoo',
+    label: 'Yahoo Mail',
+    host: 'smtp.mail.yahoo.com',
+    port: 465,
+    dailyLimit: 300,
+    note: 'Aucun domaine requis. Générez un mot de passe d’application dans Sécurité du compte Yahoo.',
+    isConsumer: true,
+  },
+  {
+    key: 'brevo',
+    label: 'Brevo SMTP (haut volume)',
+    host: 'smtp-relay.brevo.com',
+    port: 587,
+    dailyLimit: 5000,
+    note: 'Idéal pour envoyer beaucoup plus d’e-mails sans bloquer vos boîtes Gmail (offre gratuite disponible).',
+    isConsumer: false,
   },
   {
     key: 'workspace',
@@ -29,16 +56,7 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     host: 'smtp.gmail.com',
     port: 465,
     dailyLimit: 1500,
-    note: 'Compte professionnel sur votre domaine. Utilisez un mot de passe d’application Google.',
-    isConsumer: false,
-  },
-  {
-    key: 'brevo',
-    label: 'Brevo SMTP',
-    host: 'smtp-relay.brevo.com',
-    port: 587,
-    dailyLimit: 5000,
-    note: 'Recommandé pour les campagnes marketing Assurialis avec domaine vérifié.',
+    note: 'Compte Google pro avec mot de passe d’application (16 caractères).',
     isConsumer: false,
   },
   {
@@ -47,7 +65,7 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     host: 'ssl0.ovh.net',
     port: 465,
     dailyLimit: 500,
-    note: 'Boîte e-mail hébergée OVH sur votre domaine.',
+    note: 'Boîte e-mail hébergée OVH.',
     isConsumer: false,
   },
   {
@@ -65,7 +83,7 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     host: '',
     port: 587,
     dailyLimit: 500,
-    note: 'Mailgun, Resend SMTP, Postmark, Zoho ou serveur SMTP dédié.',
+    note: 'Mailgun, Resend SMTP, Postmark, Zoho ou tout serveur SMTP personnel.',
     isConsumer: false,
   },
 ];
@@ -112,7 +130,7 @@ export function isEmailAllowedByEnv(email: string): boolean {
 
 export const smtpAccountCreateSchema = z.object({
   label: z.string().trim().min(2, 'Nom requis (min. 2 caractères).').max(100),
-  providerPreset: z.enum(['gmail', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).default('custom'),
+  providerPreset: z.enum(['gmail', 'outlook', 'yahoo', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).default('custom'),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.'),
   port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.'),
   username: z.string().trim().min(1, 'Identifiant SMTP requis.').max(320),
@@ -127,7 +145,7 @@ export const smtpAccountCreateSchema = z.object({
 
 export const smtpAccountUpdateSchema = z.object({
   label: z.string().trim().min(2).max(100).optional(),
-  providerPreset: z.enum(['gmail', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).optional(),
+  providerPreset: z.enum(['gmail', 'outlook', 'yahoo', 'workspace', 'brevo', 'ovh', 'ses', 'custom']).optional(),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.').optional(),
   port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.').optional(),
   username: z.string().trim().min(1).max(320).optional(),
@@ -304,6 +322,81 @@ export async function sendTestSmtpEmail({
     to,
     subject,
     text,
+    attachment: [{ data: html, alternative: true, contentType: 'text/html; charset=utf-8' }],
+    ...(replyTo ? { 'Reply-To': replyTo } : {}),
+  });
+  try {
+    await client.sendAsync(message);
+  } finally {
+    client.close();
+  }
+}
+
+export function getEnvSmtpTransport() {
+  const provider = (process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase();
+  const host = process.env.SMTP_HOST?.trim() ?? '';
+  const port = Number(process.env.SMTP_PORT);
+  const username = process.env.SMTP_USER?.trim() ?? '';
+  const password = process.env.SMTP_PASSWORD ?? '';
+  const fromEmail = process.env.SMTP_FROM_EMAIL?.trim().toLowerCase() ?? '';
+  if (provider !== 'smtp' || !host || !Number.isInteger(port) || port < 1 || port > 65535 || !username || !password || !fromEmail) {
+    return null;
+  }
+  return { host, port, username, password, fromEmail, fromName: 'Assurialis', replyTo: fromEmail };
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch));
+}
+
+export async function sendQuickSmtpEmail({
+  host,
+  port,
+  username,
+  password,
+  fromEmail,
+  fromName,
+  replyTo,
+  to,
+  subject,
+  bodyText,
+}: {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  fromEmail: string;
+  fromName: string;
+  replyTo?: string | null;
+  to: string;
+  subject: string;
+  bodyText: string;
+}) {
+  if (!isSafeSmtpHost(host)) throw new Error('Nom d’hôte SMTP non autorisé.');
+  const safeName = sanitizeHeaderValue(fromName || 'Assurialis');
+  const safeSubject = sanitizeHeaderValue(subject);
+  const safeBody = bodyText.trim();
+  const paragraphs = safeBody
+    .split(/\n{2,}/)
+    .map((block) => `<p style="font-size:15px;line-height:1.65;margin:0 0 14px;color:#17263c">${escapeHtml(block).replace(/\n/g, '<br />')}</p>`)
+    .join('');
+  const html = `<!doctype html><html lang="fr"><body style="margin:0;padding:24px;background:#f4f7fb;font-family:Arial,sans-serif;color:#17263c"><table role="presentation" style="max-width:600px;margin:auto;background:#ffffff;border-radius:14px;padding:30px;border:1px solid #e1e9f2;border-top:4px solid #0B2A5B"><tr><td><div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#0FA3B1;margin-bottom:14px">ASSURIALIS</div>${paragraphs}<p style="font-size:12px;color:#6c7d93;border-top:1px solid #edf1f6;padding-top:14px;margin:18px 0 0">${escapeHtml(safeName)} · L’assurance en toute confiance</p></td></tr></table></body></html>`;
+
+  const client = new SMTPClient({
+    host,
+    port,
+    user: username,
+    password,
+    ssl: port === 465,
+    tls: port !== 465,
+    timeout: 12_000,
+    authentication: ['PLAIN', 'LOGIN'],
+  });
+  const message = new Message({
+    from: `${safeName} <${fromEmail}>`,
+    to,
+    subject: safeSubject,
+    text: safeBody,
     attachment: [{ data: html, alternative: true, contentType: 'text/html; charset=utf-8' }],
     ...(replyTo ? { 'Reply-To': replyTo } : {}),
   });

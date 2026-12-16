@@ -2,13 +2,17 @@ import { Client } from '@upstash/qstash';
 import { prisma } from '@/lib/prisma';
 import { getPublicAppOrigin } from '@/lib/campaign-security';
 
-export function campaignQueueConfigured() {
-  const localDevelopment = process.env.NODE_ENV === 'development' && !process.env.QSTASH_TOKEN;
-  return localDevelopment || Boolean(
+export function hasQStashConfigured() {
+  return Boolean(
     process.env.QSTASH_TOKEN?.trim() &&
     process.env.QSTASH_CURRENT_SIGNING_KEY?.trim() &&
     process.env.QSTASH_NEXT_SIGNING_KEY?.trim(),
   );
+}
+
+export function campaignQueueConfigured() {
+  // Always true: uses signed QStash when configured, or direct in-process batch sending otherwise (zero external queue needed).
+  return true;
 }
 
 export async function dispatchCampaignJob(jobId: string) {
@@ -18,23 +22,12 @@ export async function dispatchCampaignJob(jobId: string) {
   const url = `${origin}/api/jobs/campaign`;
   const now = new Date();
 
-  if (process.env.NODE_ENV === 'development' && !process.env.QSTASH_TOKEN) {
-    if (job.runAt.getTime() > now.getTime() + 2_000) {
-      throw new Error('QStash est requis pour programmer une campagne à une date future ou respecter un délai de warm-up.');
-    }
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jobId: job.id }),
-    });
-    if (!response.ok) throw new Error(`Le worker local a répondu ${response.status}.`);
-    return { dispatched: true, messageId: `local-${job.id}` };
+  if (!hasQStashConfigured()) {
+    // Direct mode: caller (launch route or campaign-dispatch cron) executes pending jobs directly.
+    return { dispatched: false, messageId: null, directMode: true as const };
   }
 
-  const token = process.env.QSTASH_TOKEN?.trim();
-  if (!token || !process.env.QSTASH_CURRENT_SIGNING_KEY?.trim() || !process.env.QSTASH_NEXT_SIGNING_KEY?.trim()) {
-    throw new Error('QSTASH_TOKEN et les deux clés de signature QStash sont requis pour les campagnes.');
-  }
+  const token = process.env.QSTASH_TOKEN!.trim();
   const client = new Client({ token });
   const published = await client.publishJSON({
     url,
@@ -52,6 +45,9 @@ export async function dispatchCampaignJob(jobId: string) {
 }
 
 export async function dispatchPendingCampaignJobs({ campaignId, limit = 100 }: { campaignId?: string; limit?: number } = {}) {
+  if (!hasQStashConfigured()) {
+    return { scanned: 0, dispatched: 0, failures: [] as string[], directMode: true as const };
+  }
   const jobs = await prisma.campaignJob.findMany({
     where: { status: 'PENDING', dispatchedAt: null, ...(campaignId ? { campaignId } : {}) },
     select: { id: true },

@@ -6,7 +6,7 @@ import { BUILT_IN_TEMPLATES, type EmailTemplateBlock } from '@/lib/email/templat
 import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignAudienceWhere } from '@/lib/campaign-audience';
 import { campaignReadiness } from '@/lib/campaign-readiness';
-import { isConsumerMailbox } from '@/lib/email/smtp-accounts';
+import { getEnvSmtpTransport, isConsumerMailbox } from '@/lib/email/smtp-accounts';
 
 export const dynamic = 'force-dynamic';
 
@@ -113,7 +113,14 @@ export async function GET() {
       templates,
       lists: lists.map(({ _count, ...list }) => ({ id: list.id, name: list.name, memberCount: _count.members })),
       segments: segments.map(({ id, name }) => ({ id, name })),
-      readiness: campaignReadiness(null),
+      envSmtp: (() => {
+        const env = getEnvSmtpTransport();
+        return env ? { fromEmail: env.fromEmail, host: env.host, dailyLimit: 400 } : null;
+      })(),
+      totalDailyCapacity:
+        smtpAccounts.filter((a) => a.isEnabled).reduce((sum, a) => sum + a.dailyLimit, 0) +
+        (getEnvSmtpTransport() && !smtpAccounts.some((a) => a.fromEmail === getEnvSmtpTransport()?.fromEmail) ? 400 : 0),
+      readiness: campaignReadiness(null, null, { enabledSmtpCount: smtpAccounts.filter((a) => a.isEnabled).length }),
       warmup: deliverability ? {
         enabled: deliverability.warmupEnabled,
         startedAt: deliverability.warmupStartedAt,

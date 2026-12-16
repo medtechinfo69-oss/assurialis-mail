@@ -2,7 +2,6 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import Link from 'next/link';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -96,6 +95,11 @@ export function SettingsWorkspace() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingEnv, setTestingEnv] = useState(false);
   const [testTo, setTestTo] = useState('');
+  const [quickAccount, setQuickAccount] = useState('env');
+  const [quickTo, setQuickTo] = useState('');
+  const [quickSubject, setQuickSubject] = useState('');
+  const [quickBody, setQuickBody] = useState('');
+  const [quickSending, setQuickSending] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -256,8 +260,33 @@ export function SettingsWorkspace() {
     }
   }
 
+  async function sendQuickMail(event: FormEvent) {
+    event.preventDefault();
+    setQuickSending(true);
+    try {
+      const res = await fetch('/api/settings/smtp/quick-send', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ accountId: quickAccount, to: quickTo, subject: quickSubject, bodyText: quickBody }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Envoi impossible.');
+      toast.success(`E-mail envoyé depuis ${json.from} vers ${json.to} !`);
+      setQuickTo('');
+      setQuickSubject('');
+      setQuickBody('');
+    } catch (error) {
+      toast.error('Envoi rapide échoué', { description: error instanceof Error ? error.message : 'Vérifiez le compte sélectionné.' });
+    } finally {
+      setQuickSending(false);
+    }
+  }
+
   const env = data?.envStatus;
   const activePreset = data?.presets.find((p) => p.key === form.providerPreset);
+  const enabledDbAccounts = (data?.accounts ?? []).filter((a) => a.isEnabled);
+  const envExtraCap = env?.smtpReady && !enabledDbAccounts.some((a) => a.fromEmail === env.fromEmail) ? 400 : 0;
+  const totalCapacity = enabledDbAccounts.reduce((sum, a) => sum + a.dailyLimit, 0) + envExtraCap;
 
   return (
     <motion.div
@@ -268,9 +297,9 @@ export function SettingsWorkspace() {
     >
       <div className="page-heading">
         <div>
-          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> PARAMÈTRES · MULTI-EXPÉDITEURS</div>
-          <h1>Comptes d’envoi & configuration.</h1>
-          <p>Gérez plusieurs adresses d’expédition SMTP (Gmail, Workspace, Brevo, OVH, SES) chiffrées côté serveur.</p>
+          <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI · SANS DOMAINE REQUIS</div>
+          <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
+          <p>Connectez plusieurs boîtes Gmail, Outlook, Yahoo ou Brevo — l’application répartit automatiquement vos campagnes. Capacité totale estimée : <strong>{totalCapacity.toLocaleString('fr-FR')} e-mails / jour</strong>.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
@@ -286,13 +315,57 @@ export function SettingsWorkspace() {
       <div className="settings-advisory">
         <ShieldCheck size={17} />
         <div>
-          <strong>Chiffrement AES-256-GCM & bonnes pratiques d’envoi.</strong>
+          <strong>Aucun domaine requis — Multi-expéditeurs chiffrés AES-256-GCM.</strong>
           <p>
-            Les mots de passe SMTP ajoutés ici sont chiffrés en base de données avec <code>AUTH_SECRET</code> et ne sont jamais renvoyés au navigateur.
-            Les comptes <strong>Gmail personnels</strong> sont limités à ~500 e-mails/jour : parfaits pour tester et envoyer à vos petits groupes. Pour les grandes campagnes ASSURIALIS, ajoutez un domaine personnalisé (Brevo, OVH, Google Workspace ou Amazon SES) dans <Link href="/domains">Domaines & expéditeurs</Link>.
+            Ajoutez simplement vos adresses <strong>Gmail</strong>, <strong>Outlook/Hotmail</strong>, <strong>Yahoo</strong> ou <strong>Brevo</strong> avec leur mot de passe d’application.
+            Les mots de passe sont chiffrés avec <code>AUTH_SECRET</code> et ne sont jamais renvoyés au navigateur.
+            En ajoutant plusieurs comptes (ex. 3 boîtes Gmail à 400/j), vos campagnes tournent automatiquement pour envoyer jusqu’à <strong>1 200+ e-mails / jour</strong> sans aucun domaine personnalisé.
           </p>
         </div>
       </div>
+
+      {/* Quick Send 1-to-1 Card */}
+      <section className="card-surface settings-card">
+        <div className="settings-card-head">
+          <div>
+            <span className="eyebrow text-teal">ENVOI RAPIDE IMMÉDIAT</span>
+            <h2>Envoyer un e-mail maintenant</h2>
+            <p>Envoyez un devis, un suivi ou un test directement depuis n’importe quel compte actif.</p>
+          </div>
+          <Send size={18} />
+        </div>
+        <form className="settings-form" onSubmit={(e) => void sendQuickMail(e)}>
+          <div className="settings-form-grid">
+            <div className="form-field">
+              <label htmlFor="qs-from">Compte expéditeur</label>
+              <select id="qs-from" value={quickAccount} onChange={(e) => setQuickAccount(e.target.value)}>
+                {env?.smtpReady && <option value="env">{env.fromEmail} (Principal serveur)</option>}
+                {enabledDbAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>{a.fromEmail} · {a.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-field">
+              <label htmlFor="qs-to">Destinataire</label>
+              <input id="qs-to" type="email" required value={quickTo} onChange={(e) => setQuickTo(e.target.value)} placeholder="client@exemple.fr" />
+            </div>
+          </div>
+          <div className="form-field">
+            <label htmlFor="qs-subject">Objet</label>
+            <input id="qs-subject" required value={quickSubject} onChange={(e) => setQuickSubject(e.target.value)} placeholder="Ex. Votre proposition d’assurance Assurialis" />
+          </div>
+          <div className="form-field">
+            <label htmlFor="qs-body">Message</label>
+            <textarea id="qs-body" required rows={4} style={{ height: 'auto', padding: 12 }} value={quickBody} onChange={(e) => setQuickBody(e.target.value)} placeholder="Bonjour,&#10;&#10;Suite à notre échange..." />
+          </div>
+          <div>
+            <button type="submit" className="button-primary" disabled={quickSending}>
+              {quickSending ? <LoaderCircle size={15} className="campaign-spin" /> : <Send size={15} />}
+              Envoyer maintenant
+            </button>
+          </div>
+        </form>
+      </section>
 
       {/* Server Environment SMTP Card */}
       <section className="card-surface settings-card">
@@ -311,7 +384,7 @@ export function SettingsWorkspace() {
           <EnvPill label="Expéditeur principal" value={env?.fromEmail || 'Non configuré'} ok={Boolean(env?.fromEmail)} />
           <EnvPill label="Mot de passe SMTP" value={env?.passwordSet ? 'Configuré · protégé' : 'Manquant'} ok={Boolean(env?.passwordSet)} />
           <EnvPill label="APP_URL HTTPS" value={env?.appUrlReady ? 'Configuré' : 'À définir'} ok={Boolean(env?.appUrlReady)} />
-          <EnvPill label="File QStash" value={env?.qstashConfigured ? 'Prête' : 'Manquante (requis campagnes)'} ok={Boolean(env?.qstashConfigured)} />
+          <EnvPill label="File QStash (optionnel)" value={env?.qstashConfigured ? 'Active' : 'Envoi direct immédiat'} ok optional />
           <EnvPill label="Webhook rebonds" value={env?.webhookConfigured ? 'Protégé' : 'Optionnel / recommandé'} ok={Boolean(env?.webhookConfigured)} optional />
           <EnvPill label="Vercel Blob imports" value={env?.blobConfigured ? 'Prêt' : 'Manquant (gros imports)'} ok={Boolean(env?.blobConfigured)} optional />
         </div>

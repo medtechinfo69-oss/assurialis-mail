@@ -6,7 +6,8 @@ import { requireUser, unauthorized } from '@/lib/api';
 import { campaignAudienceSchema, campaignAudienceWhere, snapshotCampaignAudience } from '@/lib/campaign-audience';
 import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignReadiness } from '@/lib/campaign-readiness';
-import { campaignQueueConfigured, dispatchPendingCampaignJobs } from '@/lib/campaign-queue';
+import { dispatchPendingCampaignJobs, hasQStashConfigured } from '@/lib/campaign-queue';
+import { runCampaignJobsInline } from '@/lib/campaign-worker';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -44,23 +45,19 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const smtpAccount = campaign.smtpAccountId
     ? await prisma.smtpAccount.findUnique({ where: { id: campaign.smtpAccountId } })
     : null;
-  const readiness = campaignReadiness(sender, smtpAccount);
+  const enabledSmtpCount = await prisma.smtpAccount.count({ where: { isEnabled: true } });
+  const readiness = campaignReadiness(sender, smtpAccount, { enabledSmtpCount });
   if (!readiness.ready) {
     return NextResponse.json({
-      error: 'L’envoi est verrouillé tant que la configuration SMTP, la file signée et l’identité vérifiée ne sont pas prêtes.',
+      error: readiness.checks.filter((c) => c.required && !c.ready).map((c) => c.detail).join(' ')
+        || 'Ajoutez au moins un compte e-mail (Gmail, Outlook, Yahoo, Brevo) dans Comptes d’envoi.',
       readiness,
     }, { status: 409 });
-  }
-  if (!campaignQueueConfigured()) {
-    return NextResponse.json({ error: 'Configurez QStash et ses clés de signature avant de lancer une campagne.' }, { status: 409 });
   }
   const scheduledAt = parsedRequest.data.scheduledAt ? new Date(parsedRequest.data.scheduledAt) : new Date();
   const now = new Date();
   if (scheduledAt.getTime() < now.getTime() - 60_000) return NextResponse.json({ error: 'La date de programmation doit être dans le futur.' }, { status: 422 });
   if (scheduledAt.getTime() > now.getTime() + 30 * 24 * 60 * 60 * 1000) return NextResponse.json({ error: 'La programmation est limitée aux 30 prochains jours.' }, { status: 422 });
-  if (process.env.NODE_ENV === 'development' && !process.env.QSTASH_TOKEN && scheduledAt.getTime() > now.getTime() + 2_000) {
-    return NextResponse.json({ error: 'QStash est requis pour une programmation future en développement.' }, { status: 409 });
-  }
 
   try {
     const audienceSnapshot = await snapshotCampaignAudience(audience.data);
@@ -100,13 +97,27 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         metadata: { scheduledAt: scheduledAt.toISOString(), eligibleCount },
       },
     });
+    if (!hasQStashConfigured() && scheduledAt.getTime() <= now.getTime() + 60_000) {
+      // Direct mode: run PREPARE + SEND batches right away without needing QStash!
+      const inline = await runCampaignJobsInline({ campaignId: id, maxMs: 40_000 });
+      const updated = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true, totalRecipients: true, sentCount: true, failedCount: true, scheduledAt: true } });
+      return NextResponse.json({
+        campaign: updated,
+        queued: true,
+        directMode: true,
+        inline,
+        message: inline.remaining > 0
+          ? `Envoi démarré (${updated?.sentCount ?? 0} envoyé(s)) ; les restants continuent automatiquement via la tâche planifiée.`
+          : `Campagne envoyée (${updated?.sentCount ?? 0} e-mail(s) accepté(s) par SMTP).`,
+      }, { status: 202 });
+    }
     const dispatch = await dispatchPendingCampaignJobs({ campaignId: id, limit: 10 });
     const updated = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true, totalRecipients: true, scheduledAt: true } });
     if (dispatch.failures.length) {
       return NextResponse.json({
         campaign: updated,
         queued: false,
-        message: 'La campagne est enregistrée ; la publication sera retentée par le job de récupération.',
+        message: 'La campagne est enregistrée ; la publication sera retentée automatiquement.',
       }, { status: 202 });
     }
     return NextResponse.json({ campaign: updated, queued: true }, { status: 202 });

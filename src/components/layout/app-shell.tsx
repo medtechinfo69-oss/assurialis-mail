@@ -7,7 +7,7 @@ import { signOut } from 'next-auth/react';
 import { useState } from 'react';
 import {
   BarChart3, ChevronDown, CircleHelp, ContactRound, FileText, LayoutDashboard,
-  LogOut, Menu, Send, Settings2, ShieldAlert, ShieldCheck, X, Zap,
+  LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, X, Zap,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
 
@@ -15,11 +15,11 @@ const navigation = [
   { label: 'Tableau de bord', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Contacts', href: '/contacts', icon: ContactRound },
   { label: 'Campagnes', href: '/campaigns', icon: Send },
+  { label: 'Comptes d’envoi', href: '/settings', icon: MailPlus },
   { label: 'Modèles', href: '/templates', icon: FileText },
   { label: 'Score spam', href: '/spam-checker', icon: ShieldAlert },
   { label: 'Automatisations', href: '/automations', icon: Zap },
   { label: 'Analyses', href: '/analytics', icon: BarChart3 },
-  { label: 'Domaines & expéditeurs', href: '/domains', icon: ShieldCheck },
 ];
 
 export function AppShell({ children, userEmail }: { children: React.ReactNode; userEmail: string }) {
@@ -53,10 +53,6 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
         })}
       </nav>
       <div className="sidebar-spacer" />
-      <div className="nav-caption nav-caption-bottom">PRÉFÉRENCES</div>
-      <Link href="/settings" onClick={() => setMobileOpen(false)} className={cn('nav-link', pathname.startsWith('/settings') && 'nav-link-active')}>
-        <Settings2 size={19} strokeWidth={2} /><span>Paramètres & SMTP</span>
-      </Link>
       <div className="sidebar-help-card">
         <div className="help-card-icon"><CircleHelp size={17} /></div>
         <div><strong>Espace privé sécurisé</strong><span>Accès réservé · RGPD</span></div>

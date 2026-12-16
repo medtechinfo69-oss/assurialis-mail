@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { campaignReadiness } from '@/lib/campaign-readiness';
-import { dispatchPendingCampaignJobs } from '@/lib/campaign-queue';
+import { dispatchPendingCampaignJobs, hasQStashConfigured } from '@/lib/campaign-queue';
+import { runCampaignJobsInline } from '@/lib/campaign-worker';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 type RouteContext = { params: Promise<{ id: string }> };
 const actionSchema = z.object({ action: z.enum(['pause', 'resume', 'cancel']) }).strict();
@@ -47,7 +49,8 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const smtpAccount = campaign.smtpAccountId
     ? await prisma.smtpAccount.findUnique({ where: { id: campaign.smtpAccountId } })
     : null;
-  const readiness = campaignReadiness(sender, smtpAccount);
+  const enabledSmtpCount = await prisma.smtpAccount.count({ where: { isEnabled: true } });
+  const readiness = campaignReadiness(sender, smtpAccount, { enabledSmtpCount });
   if (!readiness.ready) {
     return NextResponse.json({ error: 'La configuration d’envoi n’est pas prête ; la campagne reste en pause.', readiness }, { status: 409 });
   }
@@ -70,6 +73,10 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   });
   if (result.conflict) return NextResponse.json({ error: 'La campagne a changé d’état. Actualisez la page.' }, { status: 409 });
   await prisma.activityLog.create({ data: { actor: user.email, action: 'campaign.resumed', entity: 'Campaign', entityId: id } });
+  if (!hasQStashConfigured()) {
+    const inline = await runCampaignJobsInline({ campaignId: id, maxMs: 40_000 });
+    return NextResponse.json({ ok: true, status: inline.remaining > 0 ? 'SENDING' : 'COMPLETED', queued: true, directMode: true, inline }, { status: 202 });
+  }
   const dispatch = await dispatchPendingCampaignJobs({ campaignId: id, limit: 20 });
   if (dispatch.failures.length) return NextResponse.json({ ok: true, status: 'SCHEDULED', queued: false, message: 'La campagne reprendra lorsque le job en attente sera publié.' }, { status: 202 });
   return NextResponse.json({ ok: true, status: 'SCHEDULED', queued: true });
