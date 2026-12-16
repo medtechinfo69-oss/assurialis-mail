@@ -11,7 +11,6 @@ import {
   toSafeSmtpAccount,
   verifySmtpCredentials,
 } from '@/lib/email/smtp-accounts';
-import { resolveVpnProxyForAccount } from '@/lib/network/vpn-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,18 +57,11 @@ export async function POST(request: NextRequest) {
 
   if (shouldVerify) {
     try {
-      const { proxy } = await resolveVpnProxyForAccount({
-        fromEmail: data.fromEmail,
-        host: data.host,
-        providerPreset: data.providerPreset,
-        vpnMode: data.vpnMode ?? 'auto',
-      });
       const check = await verifySmtpCredentials({
         host: data.host,
         port: data.port,
         username: data.username,
         password: data.password,
-        proxy,
         timeoutMs: 10_000,
       });
       verified = true;
@@ -106,10 +98,9 @@ export async function POST(request: NextRequest) {
           dailyLimit: data.dailyLimit,
           isDefault: data.isDefault,
           isEnabled: verified,
-          vpnMode: data.vpnMode ?? 'auto',
           lastTestedAt: verifiedAt,
           lastTestError: null,
-        } as Prisma.SmtpAccountCreateInput,
+        },
       });
     });
     await prisma.activityLog.create({

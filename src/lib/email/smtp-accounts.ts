@@ -1,7 +1,5 @@
 import { Message, SMTPClient, SMTPConnection } from 'emailjs';
 import { z } from 'zod';
-import { sendMimeOverProxy, verifySmtpOverProxy } from '@/lib/email/proxied-smtp';
-import type { ResolvedProxyTarget } from '@/lib/network/vpn-proxy';
 
 export type SmtpPresetKey =
   | 'gmail'
@@ -409,7 +407,6 @@ export const smtpAccountCreateSchema = z.object({
   dailyLimit: z.coerce.number().int().min(1).max(500_000).default(400),
   isDefault: z.boolean().optional().default(false),
   isEnabled: z.boolean().optional().default(false),
-  vpnMode: z.enum(['auto', 'always', 'never']).optional().default('auto'),
   verifyAndActivate: z.boolean().optional().default(false),
 });
 
@@ -426,7 +423,6 @@ export const smtpAccountUpdateSchema = z.object({
   dailyLimit: z.coerce.number().int().min(1).max(500_000).optional(),
   isDefault: z.boolean().optional(),
   isEnabled: z.boolean().optional(),
-  vpnMode: z.enum(['auto', 'always', 'never']).optional(),
   verifyAndActivate: z.boolean().optional(),
 });
 
@@ -436,8 +432,6 @@ export const smtpVerifySchema = z.object({
   port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.'),
   username: z.string().trim().min(1, 'Identifiant SMTP requis.').max(320),
   password: z.string().min(4, 'Mot de passe ou clé SMTP requis.').max(512),
-  fromEmail: z.string().trim().toLowerCase().email().max(320).optional().or(z.literal('')),
-  vpnMode: z.enum(['auto', 'always', 'never']).optional().default('auto'),
 });
 
 export type SafeSmtpAccount = {
@@ -453,7 +447,6 @@ export type SafeSmtpAccount = {
   dailyLimit: number;
   isDefault: boolean;
   isEnabled: boolean;
-  vpnMode: 'auto' | 'always' | 'never';
   isConsumer: boolean;
   hasPassword: boolean;
   lastTestedAt: string | null;
@@ -476,13 +469,11 @@ export function toSafeSmtpAccount(account: {
   dailyLimit: number;
   isDefault: boolean;
   isEnabled: boolean;
-  vpnMode?: string | null;
   lastTestedAt: Date | null;
   lastTestError: string | null;
   createdAt: Date;
   updatedAt: Date;
 }): SafeSmtpAccount {
-  const vm = account.vpnMode === 'always' || account.vpnMode === 'never' ? account.vpnMode : 'auto';
   return {
     id: account.id,
     label: account.label,
@@ -496,7 +487,6 @@ export function toSafeSmtpAccount(account: {
     dailyLimit: account.dailyLimit,
     isDefault: account.isDefault,
     isEnabled: account.isEnabled,
-    vpnMode: vm,
     isConsumer: isConsumerMailbox(account.host, account.fromEmail),
     hasPassword: Boolean(account.encryptedPassword),
     lastTestedAt: account.lastTestedAt ? account.lastTestedAt.toISOString() : null,
@@ -594,32 +584,18 @@ export async function verifySmtpCredentials({
   port,
   username,
   password,
-  proxy,
   timeoutMs = 10_000,
 }: {
   host: string;
   port: number;
   username: string;
   password: string;
-  proxy?: ResolvedProxyTarget | null;
   timeoutMs?: number;
-}): Promise<{ latencyMs: number; tls: boolean; routedViaProxy: boolean }> {
+}): Promise<{ latencyMs: number; tls: boolean }> {
   const cleanHost = host.trim().toLowerCase();
   const cleanUser = username.trim();
   if (!isSafeSmtpHost(cleanHost)) throw new Error('Nom d’hôte SMTP non autorisé.');
   if (!cleanUser || !password) throw new Error('Identifiant et mot de passe SMTP requis.');
-
-  if (proxy) {
-    const res = await verifySmtpOverProxy({
-      host: cleanHost,
-      port,
-      username: cleanUser,
-      password,
-      proxy,
-      timeoutMs,
-    });
-    return { ...res, routedViaProxy: true };
-  }
 
   const startedAt = Date.now();
   const isSsl = port === 465;
@@ -671,7 +647,7 @@ export async function verifySmtpCredentials({
     }
   });
 
-  return { latencyMs: Math.max(1, Date.now() - startedAt), tls: true, routedViaProxy: false };
+  return { latencyMs: Math.max(1, Date.now() - startedAt), tls: true };
 }
 
 export async function sendTestSmtpEmail({
@@ -683,7 +659,6 @@ export async function sendTestSmtpEmail({
   fromName,
   replyTo,
   to,
-  proxy,
 }: {
   host: string;
   port: number;
@@ -693,7 +668,6 @@ export async function sendTestSmtpEmail({
   fromName: string;
   replyTo?: string | null;
   to: string;
-  proxy?: ResolvedProxyTarget | null;
 }) {
   if (!isSafeSmtpHost(host)) throw new Error('Nom d’hôte SMTP non autorisé.');
   const safeName = sanitizeHeaderValue(fromName || 'Assurialis');
@@ -718,21 +692,6 @@ export async function sendTestSmtpEmail({
     attachment: [{ data: html, alternative: true, contentType: 'text/html; charset=utf-8' }],
     ...(replyTo ? { 'Reply-To': replyTo } : {}),
   });
-  if (proxy) {
-    const rawMime = await message.readAsync();
-    await sendMimeOverProxy({
-      host: cleanHost,
-      port,
-      username: username.trim(),
-      password,
-      fromEmail,
-      to,
-      rawMime,
-      proxy,
-      timeoutMs: 12_000,
-    });
-    return;
-  }
   const isSsl = port === 465;
   const client = new SMTPClient({
     host: cleanHost,
@@ -779,7 +738,6 @@ export async function sendQuickSmtpEmail({
   to,
   subject,
   bodyText,
-  proxy,
 }: {
   host: string;
   port: number;
@@ -791,7 +749,6 @@ export async function sendQuickSmtpEmail({
   to: string;
   subject: string;
   bodyText: string;
-  proxy?: ResolvedProxyTarget | null;
 }) {
   if (!isSafeSmtpHost(host)) throw new Error('Nom d’hôte SMTP non autorisé.');
   const safeName = sanitizeHeaderValue(fromName || 'Assurialis');
@@ -812,21 +769,6 @@ export async function sendQuickSmtpEmail({
     attachment: [{ data: html, alternative: true, contentType: 'text/html; charset=utf-8' }],
     ...(replyTo ? { 'Reply-To': replyTo } : {}),
   });
-  if (proxy) {
-    const rawMime = await message.readAsync();
-    await sendMimeOverProxy({
-      host: cleanHost,
-      port,
-      username: username.trim(),
-      password,
-      fromEmail,
-      to,
-      rawMime,
-      proxy,
-      timeoutMs: 12_000,
-    });
-    return;
-  }
   const isSsl = port === 465;
   const client = new SMTPClient({
     host: cleanHost,

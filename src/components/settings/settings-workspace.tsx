@@ -40,17 +40,12 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SafeSmtpAccount, SmtpPreset, SmtpPresetKey } from '@/lib/email/smtp-accounts';
-import { VpnProxyStudio } from '@/components/settings/vpn-proxy-studio';
 
 type IpCheckResponse = {
   checkedAt: string;
   serverRegion: string;
   outboundIp: string | null;
   ipSource: string | null;
-  vpnEnabled?: boolean;
-  vpnExitIp?: string | null;
-  vpnLatencyMs?: number | null;
-  vpnError?: string | null;
   envSmtpHost: string | null;
   envFromEmail: string | null;
   activeRelays: Array<{
@@ -61,9 +56,7 @@ type IpCheckResponse = {
     port: number;
     preset: string;
     senderIpOwner: string;
-    vpnDecision?: { useVpn: boolean; reason: string; badge: 'vpn' | 'direct_excluded' | 'direct_off' };
   }>;
-  vpnSupportedOnServerless: boolean;
   note: string;
 };
 
@@ -163,7 +156,6 @@ type AccountForm = {
   dailyLimit: number;
   isDefault: boolean;
   isEnabled: boolean;
-  vpnMode: 'auto' | 'always' | 'never';
 };
 
 const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }> = {
@@ -376,7 +368,6 @@ function defaultForm(preset?: SmtpPreset): AccountForm {
     dailyLimit: preset?.dailyLimit ?? 400,
     isDefault: false,
     isEnabled: false,
-    vpnMode: 'auto',
   };
 }
 
@@ -556,28 +547,6 @@ export function SettingsWorkspace() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [modalOpen, saving]);
 
-  async function updateAccountVpnMode(account: SafeSmtpAccount, vpnMode: 'auto' | 'always' | 'never') {
-    try {
-      const res = await fetch(`/api/settings/smtp/${account.id}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ vpnMode }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof json.error === 'string' ? json.error : 'Mise à jour impossible.');
-      toast.success(
-        vpnMode === 'always'
-          ? `${account.fromEmail} forcé via VPN / Proxy`
-          : vpnMode === 'never'
-            ? `${account.fromEmail} exclu du VPN (Direct)`
-            : `${account.fromEmail} en routage intelligent (Auto)`,
-      );
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erreur de routage VPN.');
-    }
-  }
-
   function openCreate(presetKey: SmtpPresetKey = 'gmail') {
     const preset = data?.presets.find((p) => p.key === presetKey);
     setEditingId(null);
@@ -606,7 +575,6 @@ export function SettingsWorkspace() {
       dailyLimit: account.dailyLimit,
       isDefault: account.isDefault,
       isEnabled: account.isEnabled,
-      vpnMode: account.vpnMode ?? 'auto',
     });
     if (account.lastTestError) {
       setVerifyState({ status: 'error', message: account.lastTestError });
@@ -668,7 +636,6 @@ export function SettingsWorkspace() {
             label: form.label,
             dailyLimit: Number(form.dailyLimit),
             replyTo: form.replyTo,
-            vpnMode: form.vpnMode,
             verifyAndActivate: true,
           }),
         });
@@ -703,8 +670,6 @@ export function SettingsWorkspace() {
           port: Number(form.port),
           username: cleanUser,
           password: normalizedPw,
-          fromEmail: form.fromEmail,
-          vpnMode: form.vpnMode,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -763,7 +728,6 @@ export function SettingsWorkspace() {
             dailyLimit: Number(form.dailyLimit),
             isDefault: form.isDefault,
             isEnabled: verifyAndActivate ? true : false,
-            vpnMode: form.vpnMode,
             verifyAndActivate,
           }
         : {
@@ -774,7 +738,6 @@ export function SettingsWorkspace() {
             dailyLimit: Number(form.dailyLimit),
             password: normalizedPw,
             isEnabled: false,
-            vpnMode: form.vpnMode,
             verifyAndActivate,
           };
       const res = await fetch(editingId ? `/api/settings/smtp/${editingId}` : '/api/settings/smtp', {
@@ -1114,17 +1077,6 @@ export function SettingsWorkspace() {
                     </small>
                   </div>
                   <div className="settings-account-actions">
-                    <select
-                      className="smtp-vpn-inline-select"
-                      aria-label={`Routage VPN pour ${account.fromEmail}`}
-                      value={account.vpnMode ?? 'auto'}
-                      onChange={(e) => void updateAccountVpnMode(account, e.target.value as 'auto' | 'always' | 'never')}
-                      title="Définit si ce compte utilise le VPN / Proxy API quand celui-ci est actif"
-                    >
-                      <option value="auto">VPN : Auto</option>
-                      <option value="always">VPN : Toujours</option>
-                      <option value="never">VPN : Direct</option>
-                    </select>
                     {account.isEnabled ? (
                       <button
                         type="button"
@@ -1188,11 +1140,11 @@ export function SettingsWorkspace() {
         )}
       </section>
 
-      {/* Real Sending IP & Relay / VPN Diagnostic Card */}
+      {/* Real Sending IP & Relay Diagnostic Card */}
       <section className="card-surface settings-card ip-relay-card">
         <div className="settings-card-head">
           <div>
-            <span className="eyebrow text-teal">ADRESSE IP D’ENVOI &amp; RELAIS API (VPN / PROXY)</span>
+            <span className="eyebrow text-teal">ADRESSE IP D’ENVOI &amp; RELAIS SMTP</span>
             <h2>Contrôler mon adresse IP d’envoi</h2>
             <p>
               Vérifiez l’IP publique réelle du serveur et choisissez un relais SMTP dédié si vous souhaitez envoyer depuis une autre adresse IP que Gmail.
@@ -1207,30 +1159,17 @@ export function SettingsWorkspace() {
         <div className="ip-honest-banner">
           <AlertTriangle size={16} />
           <div>
-            <strong>Transparence technique ({ipCheck?.serverRegion || 'cdg1'}) :</strong> Les fonctions serverless Vercel ne montent pas d’interface WireGuard OS globale, mais Assurialis route vos connexions SMTP non exclues via un <strong>tunnel SOCKS5 / HTTP CONNECT ou passerelle API Token</strong> configuré ci-dessous — en laissant <strong>Gmail, Outlook, Yahoo et iCloud</strong> en connexion directe pour éviter tout blocage de sécurité.
+            <strong>Fonctionnement réel ({ipCheck?.serverRegion || 'cdg1'}) :</strong> Les envois partent directement vers le serveur SMTP sélectionné. Pour utiliser une adresse IP distincte de Gmail ou de votre fournisseur actuel, connectez un relais dédié (Mailjet, Amazon SES ou votre propre VPS SMTP).
           </div>
         </div>
 
         {ipCheck && (
           <div className="ip-live-result">
-            <div className="ip-live-grid ip-live-grid-4">
+            <div className="ip-live-grid">
               <div>
-                <span>IP publique directe</span>
+                <span>IP publique serveur</span>
                 <strong className="live-tabular">{ipCheck.outboundIp || 'Indisponible'}</strong>
                 <small>{ipCheck.ipSource ? `Vercel ${ipCheck.serverRegion} (${ipCheck.ipSource})` : 'Hors ligne / bloqué'}</small>
-              </div>
-              <div>
-                <span>IP sortie VPN / Proxy</span>
-                <strong className="live-tabular">
-                  {ipCheck.vpnEnabled
-                    ? (ipCheck.vpnExitIp || 'Non résolue')
-                    : 'VPN inactif'}
-                </strong>
-                <small>
-                  {ipCheck.vpnEnabled
-                    ? (ipCheck.vpnError || (ipCheck.vpnLatencyMs ? `Latence tunnel : ${ipCheck.vpnLatencyMs} ms` : 'Tunnel actif'))
-                    : 'Activez le panneau ci-dessous'}
-                </small>
               </div>
               <div>
                 <span>Région Vercel</span>
@@ -1245,26 +1184,18 @@ export function SettingsWorkspace() {
             </div>
             {ipCheck.activeRelays.length > 0 && (
               <div className="ip-relay-owners">
-                <div className="ip-relay-owners-title">Routage et IP vue par les destinataires pour vos comptes actifs :</div>
+                <div className="ip-relay-owners-title">IP vue par les destinataires pour vos comptes actifs :</div>
                 {ipCheck.activeRelays.map((r) => (
                   <div key={r.id} className="ip-relay-owner-row">
                     <strong>{r.fromEmail}</strong>
                     <span>{r.host}:{r.port}</span>
-                    <em>
-                      {r.vpnDecision?.badge === 'vpn' ? '[Via VPN / Proxy] ' : r.vpnDecision?.badge === 'direct_excluded' ? '[Direct · exclu] ' : ''}
-                      {r.senderIpOwner}
-                    </em>
+                    <em>{r.senderIpOwner}</em>
                   </div>
                 ))}
               </div>
             )}
           </div>
         )}
-
-        <VpnProxyStudio
-          accounts={data?.accounts ?? []}
-          onVpnChanged={() => void checkServerIp()}
-        />
 
         <div className="ip-options-grid">
           <div className="ip-option-card">
@@ -1990,18 +1921,6 @@ export function SettingsWorkspace() {
                         <div className="form-field">
                           <label htmlFor="smtp-limit">Limite quotidienne d’envoi</label>
                           <input id="smtp-limit" type="number" min={1} max={500000} required value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })} />
-                        </div>
-                        <div className="form-field">
-                          <label htmlFor="smtp-vpn-mode">Routage VPN / Proxy conditionnel</label>
-                          <select
-                            id="smtp-vpn-mode"
-                            value={form.vpnMode}
-                            onChange={(e) => setForm({ ...form, vpnMode: e.target.value as 'auto' | 'always' | 'never' })}
-                          >
-                            <option value="auto">Auto (Gmail/Outlook directs, autres via VPN)</option>
-                            <option value="always">Toujours utiliser le VPN / Proxy</option>
-                            <option value="never">Jamais (toujours connexion directe)</option>
-                          </select>
                         </div>
                       </div>
                     )}

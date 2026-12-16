@@ -10,7 +10,6 @@ import { isDisposableEmail, isValidEmail, normalizeEmail } from '@/lib/contacts'
 import { emailTemplateBlockSchema } from '@/lib/email/template-validation';
 import { sendSmtpCampaignEmail, type CampaignSmtpTransport } from '@/lib/email/send-campaign';
 import { getEnvSmtpTransport } from '@/lib/email/smtp-accounts';
-import { resolveVpnProxyForAccount } from '@/lib/network/vpn-store';
 import { decryptSecret } from '@/lib/security';
 import { getWarmupLimits } from '@/lib/deliverability/warmup';
 import type { EmailTemplateBlock } from '@/lib/email/templates';
@@ -522,12 +521,6 @@ async function sendCampaignBatch(job: CampaignJob) {
 
     if (chosenAccount) {
       try {
-        const { proxy } = await resolveVpnProxyForAccount({
-          fromEmail: chosenAccount.fromEmail,
-          host: chosenAccount.host,
-          providerPreset: chosenAccount.providerPreset,
-          vpnMode: (chosenAccount as { vpnMode?: string }).vpnMode ?? 'auto',
-        });
         smtpTransport = {
           host: chosenAccount.host,
           port: chosenAccount.port,
@@ -536,14 +529,10 @@ async function sendCampaignBatch(job: CampaignJob) {
           fromEmail: chosenAccount.fromEmail,
           fromName: chosenAccount.fromName,
           replyTo: chosenAccount.replyTo,
-          proxy,
         };
-      } catch (transportErr) {
+      } catch {
         await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });
-        const errMsg = transportErr instanceof Error && /SMTP|VPN|Proxy/i.test(transportErr.message)
-          ? transportErr.message
-          : 'Impossible de déchiffrer le mot de passe SMTP. Réenregistrez ce compte dans Comptes d’envoi.';
-        await pauseForReadiness(job.campaignId, job.id, errMsg);
+        await pauseForReadiness(job.campaignId, job.id, 'Impossible de déchiffrer le mot de passe SMTP. Réenregistrez ce compte dans Comptes d’envoi.');
         return;
       }
     }

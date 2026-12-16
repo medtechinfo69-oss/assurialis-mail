@@ -422,7 +422,6 @@ model SmtpAccount {
   dailyLimit        Int        @default(400)
   isDefault         Boolean    @default(false)
   isEnabled         Boolean    @default(true)
-  vpnMode           String     @default("auto") @db.VarChar(16)
   lastTestedAt      DateTime?
   lastTestError     String?    @db.VarChar(400)
   createdAt         DateTime   @default(now())
@@ -431,29 +430,6 @@ model SmtpAccount {
 
   @@index([isEnabled, isDefault])
   @@map("smtp_accounts")
-}
-
-model VpnProxyConfig {
-  id                     String    @id @default("default")
-  enabled                Boolean   @default(false)
-  providerPreset         String    @default("custom_socks5") @db.VarChar(32)
-  mode                   String    @default("api_token") @db.VarChar(24)
-  apiEndpoint            String?   @db.VarChar(512)
-  encryptedApiToken      String?   @db.Text
-  proxyHost              String?   @db.VarChar(255)
-  proxyPort              Int?
-  proxyUsername          String?   @db.VarChar(320)
-  encryptedProxyPassword String?   @db.Text
-  routingPolicy          String    @default("other_only") @db.VarChar(24)
-  bypassDomains          String[]  @default(["gmail.com", "googlemail.com", "smtp.gmail.com", "outlook.com", "outlook.fr", "hotmail.com", "hotmail.fr", "live.com", "live.fr", "smtp-mail.outlook.com", "smtp.office365.com", "yahoo.com", "yahoo.fr", "smtp.mail.yahoo.com", "icloud.com", "me.com"])
-  lastTestedAt           DateTime?
-  lastExitIp             String?   @db.VarChar(64)
-  lastLatencyMs          Int?
-  lastTestError          String?   @db.VarChar(400)
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
-
-  @@map("vpn_proxy_configs")
 }
 
 model AutomationWorkflow {

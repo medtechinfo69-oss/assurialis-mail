@@ -6,8 +6,6 @@ import {
   getEnvSmtpTransport,
   sendQuickSmtpEmail,
 } from '@/lib/email/smtp-accounts';
-import { resolveVpnProxyForAccount } from '@/lib/network/vpn-store';
-import type { ResolvedProxyTarget } from '@/lib/network/vpn-proxy';
 import {
   AUTOMATION_TRIGGER_INFO,
   renderAutomationText,
@@ -24,7 +22,6 @@ export type ActiveSmtpTransport = {
   replyTo: string | null;
   source: 'account' | 'env';
   label: string;
-  proxy?: ResolvedProxyTarget | null;
 };
 
 export async function getActiveSmtpTransport(): Promise<ActiveSmtpTransport | null> {
@@ -34,12 +31,6 @@ export async function getActiveSmtpTransport(): Promise<ActiveSmtpTransport | nu
   });
   if (account?.encryptedPassword && account.fromEmail) {
     try {
-      const { proxy } = await resolveVpnProxyForAccount({
-        fromEmail: account.fromEmail,
-        host: account.host,
-        providerPreset: account.providerPreset,
-        vpnMode: (account as { vpnMode?: string }).vpnMode ?? 'auto',
-      });
       return {
         host: account.host,
         port: account.port,
@@ -50,7 +41,6 @@ export async function getActiveSmtpTransport(): Promise<ActiveSmtpTransport | nu
         replyTo: account.replyTo || account.fromEmail,
         source: 'account',
         label: account.label,
-        proxy,
       };
     } catch (error) {
       console.warn('Could not initialize default SMTP account transport:', error instanceof Error ? error.message : 'unknown');
@@ -218,7 +208,6 @@ export async function executeWorkflowNow({
         to: recipient,
         subject,
         bodyText,
-        proxy: smtp.proxy,
       });
     } catch (error) {
       throw new Error(formatSmtpError(error));
@@ -265,7 +254,6 @@ export async function executeWorkflowNow({
         to: actorEmail,
         subject,
         bodyText,
-        proxy: smtp.proxy,
       });
       sent = 1;
     } catch (error) {
@@ -286,8 +274,7 @@ export async function executeWorkflowNow({
           to: contact.email,
           subject: renderAutomationText(workflow.subject, contact),
           bodyText: renderAutomationText(workflow.bodyText, contact),
-          proxy: smtp.proxy,
-        });
+          });
         sent += 1;
       } catch (error) {
         failed += 1;
@@ -361,7 +348,6 @@ export async function dispatchWelcomeAutomationsForContact({
         to: email,
         subject: renderAutomationText(wf.subject, { prenom, nom, email }),
         bodyText: renderAutomationText(wf.bodyText, { prenom, nom, email }),
-        proxy: smtp.proxy,
       });
       sent += 1;
       await prisma.automationWorkflow.update({

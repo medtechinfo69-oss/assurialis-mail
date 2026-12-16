@@ -5,8 +5,6 @@ import { renderCampaignEmail, type CampaignEmailContent } from '@/lib/email/camp
 import type { TemplateContact } from '@/lib/email/templates';
 import { deriveCampaignToken, getPublicAppOrigin, signTrackedLink } from '@/lib/campaign-security';
 import { isEmailAllowedByEnv, sanitizeHeaderValue } from '@/lib/email/smtp-accounts';
-import { sendMimeOverProxy } from '@/lib/email/proxied-smtp';
-import type { ResolvedProxyTarget } from '@/lib/network/vpn-proxy';
 
 export type CampaignSmtpTransport = {
   host: string;
@@ -16,7 +14,6 @@ export type CampaignSmtpTransport = {
   fromEmail: string;
   fromName: string;
   replyTo?: string | null;
-  proxy?: ResolvedProxyTarget | null;
 };
 
 export async function sendSmtpCampaignEmail({
@@ -109,21 +106,6 @@ export async function sendSmtpCampaignEmail({
     'Message-ID': `<${messageId}>`,
   });
   const cleanHost = host.trim().toLowerCase();
-  if (smtpTransport?.proxy) {
-    const rawMime = await message.readAsync();
-    await sendMimeOverProxy({
-      host: cleanHost,
-      port,
-      username: user,
-      password,
-      fromEmail,
-      to,
-      rawMime,
-      proxy: smtpTransport.proxy,
-      timeoutMs: 12_000,
-    });
-    return { messageId, subject: render.subject };
-  }
   const isSsl = port === 465;
   const client = new SMTPClient({
     host: cleanHost,

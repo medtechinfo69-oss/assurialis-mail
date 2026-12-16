@@ -4,8 +4,6 @@ import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret } from '@/lib/security';
 import { formatSmtpError, getEnvSmtpTransport, sendQuickSmtpEmail } from '@/lib/email/smtp-accounts';
-import { resolveVpnProxyForAccount } from '@/lib/network/vpn-store';
-import type { ResolvedProxyTarget } from '@/lib/network/vpn-proxy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,18 +26,12 @@ export async function POST(request: NextRequest) {
   const { accountId, to, subject, bodyText } = parsed.data;
 
   try {
-    let transport: { host: string; port: number; username: string; password: string; fromEmail: string; fromName: string; replyTo?: string | null; proxy?: ResolvedProxyTarget | null } | null = null;
+    let transport: { host: string; port: number; username: string; password: string; fromEmail: string; fromName: string; replyTo?: string | null } | null = null;
     if (accountId && accountId !== 'env') {
       const account = await prisma.smtpAccount.findUnique({ where: { id: accountId } });
       if (!account || !account.isEnabled) {
         return NextResponse.json({ error: 'Compte SMTP introuvable ou désactivé.' }, { status: 404 });
       }
-      const { proxy } = await resolveVpnProxyForAccount({
-        fromEmail: account.fromEmail,
-        host: account.host,
-        providerPreset: account.providerPreset,
-        vpnMode: (account as { vpnMode?: string }).vpnMode ?? 'auto',
-      });
       transport = {
         host: account.host,
         port: account.port,
@@ -48,19 +40,12 @@ export async function POST(request: NextRequest) {
         fromEmail: account.fromEmail,
         fromName: account.fromName,
         replyTo: account.replyTo,
-        proxy,
       };
     } else {
       transport = getEnvSmtpTransport();
       if (!transport) {
         const first = await prisma.smtpAccount.findFirst({ where: { isEnabled: true }, orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }] });
         if (first) {
-          const { proxy } = await resolveVpnProxyForAccount({
-            fromEmail: first.fromEmail,
-            host: first.host,
-            providerPreset: first.providerPreset,
-            vpnMode: (first as { vpnMode?: string }).vpnMode ?? 'auto',
-          });
           transport = {
             host: first.host,
             port: first.port,
@@ -69,7 +54,6 @@ export async function POST(request: NextRequest) {
             fromEmail: first.fromEmail,
             fromName: first.fromName,
             replyTo: first.replyTo,
-            proxy,
           };
         }
       }
