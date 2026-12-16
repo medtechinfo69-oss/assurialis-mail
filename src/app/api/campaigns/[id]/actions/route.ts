@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
@@ -74,8 +74,14 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   if (result.conflict) return NextResponse.json({ error: 'La campagne a changé d’état. Actualisez la page.' }, { status: 409 });
   await prisma.activityLog.create({ data: { actor: user.email, action: 'campaign.resumed', entity: 'Campaign', entityId: id } });
   if (!hasQStashConfigured()) {
-    const inline = await runCampaignJobsInline({ campaignId: id, maxMs: 40_000 });
-    return NextResponse.json({ ok: true, status: inline.remaining > 0 ? 'SENDING' : 'COMPLETED', queued: true, directMode: true, inline }, { status: 202 });
+    after(async () => {
+      try {
+        await runCampaignJobsInline({ campaignId: id, maxMs: 48_000 });
+      } catch (err) {
+        console.error('Background campaign resume failed:', err instanceof Error ? err.message : 'unknown');
+      }
+    });
+    return NextResponse.json({ ok: true, status: 'SCHEDULED', queued: true, directMode: true, startedBackground: true }, { status: 202 });
   }
   const dispatch = await dispatchPendingCampaignJobs({ campaignId: id, limit: 20 });
   if (dispatch.failures.length) return NextResponse.json({ ok: true, status: 'SCHEDULED', queued: false, message: 'La campagne reprendra lorsque le job en attente sera publié.' }, { status: 202 });

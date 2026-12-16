@@ -20,6 +20,7 @@ import {
 import { toast } from 'sonner';
 import { ContactDialog } from '@/components/contacts/contact-dialog';
 import { ListDialog } from '@/components/contacts/list-dialog';
+import { useLive } from '@/components/live/live-provider';
 import type { ContactListView, ContactView } from '@/types/contact';
 
 function contactDisplayName(contact: ContactView) {
@@ -74,6 +75,8 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
   const [bulkBusy, setBulkBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const hasLoadedOnceRef = useRef(false);
+  const { live } = useLive();
+  const prevLiveSigRef = useRef<string | null>(null);
 
   // Instant debounced live search (220ms) — avoids unnecessary requests while typing
   useEffect(() => {
@@ -142,6 +145,21 @@ export function ContactsWorkspace({ openNew = false }: { openNew?: boolean } = {
   useEffect(() => {
     loadContacts(!hasLoadedOnceRef.current).catch(() => {});
   }, [loadContacts]);
+
+  const liveSig = live
+    ? `${live.contacts.total}|${live.contacts.active}|${live.contacts.unsubscribed}|${live.contacts.bounced}|${live.contacts.complained}|${live.contacts.hotLeads}`
+    : '';
+  useEffect(() => {
+    if (!liveSig || !hasLoadedOnceRef.current) return;
+    if (prevLiveSigRef.current === null) {
+      prevLiveSigRef.current = liveSig;
+      return;
+    }
+    if (prevLiveSigRef.current !== liveSig) {
+      prevLiveSigRef.current = liveSig;
+      void loadContacts(true);
+    }
+  }, [liveSig, loadContacts]);
 
   const availableTags = useMemo(() => {
     if (allTags.length > 0) return allTags;

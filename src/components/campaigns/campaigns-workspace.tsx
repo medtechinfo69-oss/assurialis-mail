@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowLeft, ArrowUp, BarChart3, CalendarClock, Check, ChevronDown, CircleAlert,
   CircleCheck, Clock3, Eye, FileText, LoaderCircle, Mail, Pause, Pencil, Play, Plus,
@@ -12,6 +12,7 @@ import { BUILT_IN_TEMPLATES, PERSONALIZATION_FIELDS, SAMPLE_CONTACT, personalize
 import { renderCampaignPreviewHtml } from '@/lib/email/campaign-render';
 import type { CampaignAudience } from '@/lib/campaign-audience';
 import type { CampaignReadinessCheck } from '@/lib/campaign-readiness';
+import { LiveNumber, useLive } from '@/components/live/live-provider';
 
 type SenderOption = {
   id: string;
@@ -43,6 +44,10 @@ type CampaignSummary = {
   sentCount: number;
   failedCount: number;
   skippedCount: number;
+  pendingCount?: number;
+  inFlightCount?: number;
+  remainingCount?: number;
+  progressPct?: number;
   opens: number;
   clicks: number;
   deliveryStatuses: Record<string, number>;
@@ -174,23 +179,57 @@ export function CampaignsWorkspace() {
   const [actionBusy, setActionBusy] = useState(false);
   const [sampleContact, setSampleContact] = useState<TemplateContact>(SAMPLE_CONTACT);
   const [previewMobile, setPreviewMobile] = useState(false);
+  const { live, refresh: refreshLive } = useLive();
+  const prevLiveSigRef = useRef<string | null>(null);
 
-  const loadWorkspace = useCallback(async () => {
-    setLoading(true);
-    setStorageError('');
+  const loadWorkspace = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setStorageError('');
+    }
     try {
       const response = await fetch('/api/campaigns', { cache: 'no-store' });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de charger les campagnes.');
       setData(payload as WorkspaceData);
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Impossible de charger les campagnes.');
+      if (!silent) setStorageError(error instanceof Error ? error.message : 'Impossible de charger les campagnes.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  const refreshDetailSilent = useCallback(async (campaignId: string) => {
+    try {
+      const response = await fetch(`/api/campaigns/${campaignId}`, { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      if (response.ok && payload.campaign) {
+        setDetail(payload.campaign as CampaignDetail);
+      }
+    } catch {
+      // Ignore transient poll errors.
     }
   }, []);
 
   useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
+
+  const liveSig = live
+    ? `${live.sendingQueue.remainingActive}|${live.sendingQueue.sentActive}|${live.sendingQueue.inFlightDeliveries}|${live.totals.sentAll}|${live.totals.opensAll}|${live.totals.clicksAll}|${live.recentEvents[0]?.id ?? ''}|${live.campaigns.map((c) => `${c.id}:${c.status}:${c.sentCount}:${c.remainingCount}`).join(',')}`
+    : '';
+  useEffect(() => {
+    if (!liveSig) return;
+    if (prevLiveSigRef.current === null) {
+      prevLiveSigRef.current = liveSig;
+      return;
+    }
+    if (prevLiveSigRef.current !== liveSig) {
+      prevLiveSigRef.current = liveSig;
+      void loadWorkspace(true);
+      if (view === 'detail' && detail?.id) {
+        void refreshDetailSilent(detail.id);
+      }
+    }
+  }, [liveSig, loadWorkspace, refreshDetailSilent, view, detail?.id]);
 
   const templates = useMemo(() => data?.templates?.length ? data.templates : BUILT_IN_TEMPLATES, [data]);
   const selectedSender = data?.senders.find((sender) => sender.id === draft?.senderId) ?? null;
@@ -410,10 +449,15 @@ export function CampaignsWorkspace() {
       if (!response.ok && response.status !== 202) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de programmer la campagne.');
       setLaunchOpen(false);
       setConfirmed(false);
-      setView('library');
-      await loadWorkspace();
-      if (payload.queued === false) toast.warning(typeof payload.message === 'string' ? payload.message : 'Campagne enregistrée, publication en attente.');
-      else toast.success(scheduleMode === 'now' ? 'Campagne mise en file d’envoi.' : 'Campagne programmée.');
+      await Promise.all([loadWorkspace(true), refreshLive()]);
+      if (payload.queued === false) {
+        setView('library');
+        toast.warning(typeof payload.message === 'string' ? payload.message : 'Campagne enregistrée, publication en attente.');
+      } else {
+        // Open live detail view right away so the user watches 400 -> 399 -> ... in real time.
+        toast.success(scheduleMode === 'now' ? 'Envoi démarré en temps réel.' : 'Campagne programmée.');
+        await openCampaign({ id: savedId } as CampaignSummary, 'detail');
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Impossible de lancer la campagne.');
     } finally {
@@ -589,14 +633,48 @@ export function CampaignsWorkspace() {
   if (view === 'detail' && detail) {
     const statusCounts = detail.deliveryStats ?? {};
     const sending = detail.status === 'SENDING' || detail.status === 'SCHEDULED';
+    const liveRow = live?.campaigns.find((c) => c.id === detail.id);
+    const totalRec = liveRow?.totalRecipients ?? detail.totalRecipients ?? 0;
+    const sentVal = liveRow?.sentCount ?? detail.sentCount ?? 0;
+    const failedVal = liveRow?.failedCount ?? detail.failedCount ?? 0;
+    const skippedVal = liveRow?.skippedCount ?? detail.skippedCount ?? 0;
+    const remainingVal = liveRow?.remainingCount ?? detail.remainingCount ?? Math.max(0, totalRec - sentVal - failedVal - skippedVal);
+    const pctVal = liveRow?.progressPct ?? detail.progressPct ?? (totalRec > 0 ? Math.min(100, Math.round(((totalRec - remainingVal) / totalRec) * 100)) : 0);
+    const opensVal = liveRow?.opens ?? detail.opens ?? 0;
+    const clicksVal = liveRow?.clicks ?? detail.clicks ?? 0;
+    const statusVal = liveRow?.status ?? detail.status;
+    const isLiveNow = statusVal === 'SENDING' || statusVal === 'SCHEDULED';
     return (
       <div className="page-wrap campaigns-page campaign-detail-page">
-        <div className="campaign-detail-top"><button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><a href={`/analytics?campaignId=${encodeURIComponent(detail.id)}`} className="button-secondary button-small"><BarChart3 size={13} /> Analyses détaillées</a><span className={`campaign-status campaign-status-${statusTone(detail.status)}`}>{statusLabel(detail.status)}</span></div></div>
-        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Rotation automatique SMTP'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{detail.status === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(detail.status) && <button type="button" className="campaign-cancel-action" disabled={actionBusy} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}</div></div>
+        <div className="campaign-detail-top"><button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><a href={`/analytics?campaignId=${encodeURIComponent(detail.id)}`} className="button-secondary button-small"><BarChart3 size={13} /> Analyses détaillées</a><span className={`campaign-status campaign-status-${statusTone(statusVal)}`}>{statusLabel(statusVal)}</span></div></div>
+        <div className="page-heading campaign-detail-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> SUIVI DE CAMPAGNE {isLiveNow ? '· EN DIRECT' : ''}</div><h1>{detail.name}</h1><p>{detail.subject} · {detail.sender?.email ?? 'Rotation automatique SMTP'}</p></div><div className="campaign-detail-actions">{sending && <button type="button" className="button-secondary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'pause')}><Pause size={14} /> Mettre en pause</button>}{statusVal === 'PAUSED' && <button type="button" className="button-primary" disabled={actionBusy} onClick={() => void runAction(detail.id, 'resume')}><Play size={14} /> Reprendre</button>}{['SCHEDULED', 'SENDING', 'PAUSED'].includes(statusVal) && <button type="button" className="campaign-cancel-action" disabled={actionBusy} onClick={() => void runAction(detail.id, 'cancel')}><X size={14} /> Annuler</button>}</div></div>
         {detail.lastError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{detail.lastError}</span></div>}
-        <div className="campaign-metric-grid"><div className="campaign-metric-card card-surface"><span><Users size={16} /></span><strong>{(detail.totalRecipients ?? 0).toLocaleString('fr-FR')}</strong><small>Destinataires admissibles</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong>{(detail.sentCount ?? 0).toLocaleString('fr-FR')}</strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong>{(detail.opens ?? 0).toLocaleString('fr-FR')}</strong><small>Ouvertures observées</small></div><div className="campaign-metric-card card-surface"><span><BarChart3 size={16} /></span><strong>{(detail.clicks ?? 0).toLocaleString('fr-FR')}</strong><small>Clics suivis</small></div></div>
-        <div className="campaign-detail-grid"><section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">RÉSULTATS</span><h2>État des destinataires</h2></div><Users size={18} /></div><div className="campaign-status-breakdown">{[['PENDING', 'En attente'], ['SENDING', 'En cours'], ['SENT', 'Acceptés'], ['FAILED', 'Échecs'], ['SKIPPED', 'Exclus'], ['BOUNCED', 'Rebonds'], ['COMPLAINED', 'Plaintes'], ['UNSUBSCRIBED', 'Désinscrits']].map(([key, label]) => <div key={key}><span>{label}</span><strong>{statusCounts[key]?.count ?? detail.deliveryStatuses?.[key] ?? 0}</strong></div>)}</div><p className="campaign-detail-note">Les ouvertures peuvent être comptées plusieurs fois par des relais d’images et ne sont pas une mesure parfaite de lecture. Le statut « accepté » signifie que le serveur SMTP a accepté le message, pas qu’il a atteint la boîte de réception.</p></section>
-          <section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">PROGRAMMATION</span><h2>Historique de la file</h2></div><Clock3 size={18} /></div><div className="campaign-timeline"><div><span className="campaign-timeline-dot" /><div><strong>Audience prévue</strong><small>{formatDate(detail.snapshotAt ?? detail.createdAt)}</small></div><b>{detail.totalRecipients.toLocaleString('fr-FR')}</b></div><div><span className="campaign-timeline-dot" /><div><strong>Envoi demandé</strong><small>{formatDate(detail.scheduledAt)}</small></div></div>{detail.jobs.slice(0, 4).map((job) => <div key={job.id}><span className={`campaign-timeline-dot ${job.status === 'FAILED' ? 'bad' : ''}`} /><div><strong>{job.kind === 'PREPARE' ? 'Préparation de l’audience' : 'Lot d’envoi'} · {statusLabel(job.status)}</strong><small>{formatDate(job.completedAt ?? job.runAt)}</small></div></div>)}</div></section></div>
+        {(isLiveNow || statusVal === 'PAUSED' || statusVal === 'COMPLETED') && totalRec > 0 && (
+          <section className="dash-queue-panel card-surface" style={{ marginBottom: 16 }} aria-live="polite">
+            <div className="dash-queue-head">
+              <div>
+                <div className="eyebrow text-teal">
+                  <span className={`live-dot ${isLiveNow ? 'live-dot-pulse' : 'live-dot-muted'}`} />
+                  {isLiveNow ? 'ENVOI EN TEMPS RÉEL' : statusVal === 'PAUSED' ? 'ENVOI EN PAUSE' : 'ENVOI TERMINÉ'}
+                </div>
+                <h2 className="live-tabular">{pctVal} % effectué · <LiveNumber value={sentVal} /> / {totalRec.toLocaleString('fr-FR')} accepté{sentVal > 1 ? 's' : ''}</h2>
+              </div>
+              <div className="dash-queue-hero-counter">
+                <span className="dash-queue-hero-label">Restants</span>
+                <strong className="dash-queue-hero-num"><LiveNumber value={remainingVal} /></strong>
+                <span className="dash-queue-hero-sub live-tabular">
+                  {live && isLiveNow ? `${live.sendingQueue.sentLast60s} e-mails/min` : failedVal > 0 ? `${failedVal} échec(s)` : 'Synchro temps réel'}
+                </span>
+              </div>
+            </div>
+            <div className="dash-progress-track">
+              <div className="dash-progress-fill" style={{ width: `${pctVal}%` }} />
+            </div>
+          </section>
+        )}
+        <div className="campaign-metric-grid"><div className="campaign-metric-card card-surface"><span><Clock3 size={16} /></span><strong><LiveNumber value={remainingVal} /></strong><small>Restants à envoyer</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong><LiveNumber value={sentVal} /></strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong><LiveNumber value={opensVal} /></strong><small>Ouvertures observées</small></div><div className="campaign-metric-card card-surface"><span><BarChart3 size={16} /></span><strong><LiveNumber value={clicksVal} /></strong><small>Clics suivis</small></div></div>
+        <div className="campaign-detail-grid"><section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">RÉSULTATS</span><h2>État des destinataires</h2></div><Users size={18} /></div><div className="campaign-status-breakdown">{[['PENDING', 'En attente'], ['SENDING', 'En cours'], ['SENT', 'Acceptés'], ['FAILED', 'Échecs'], ['SKIPPED', 'Exclus'], ['BOUNCED', 'Rebonds'], ['COMPLAINED', 'Plaintes'], ['UNSUBSCRIBED', 'Désinscrits']].map(([key, label]) => <div key={key}><span>{label}</span><strong className="live-tabular">{statusCounts[key]?.count ?? detail.deliveryStatuses?.[key] ?? 0}</strong></div>)}</div><p className="campaign-detail-note">Les ouvertures peuvent être comptées plusieurs fois par des relais d’images et ne sont pas une mesure parfaite de lecture. Le statut « accepté » signifie que le serveur SMTP a accepté le message, pas qu’il a atteint la boîte de réception.</p></section>
+          <section className="campaign-detail-card card-surface"><div className="campaign-section-title"><div><span className="eyebrow text-teal">PROGRAMMATION</span><h2>Historique de la file</h2></div><Clock3 size={18} /></div><div className="campaign-timeline"><div><span className="campaign-timeline-dot" /><div><strong>Audience prévue</strong><small>{formatDate(detail.snapshotAt ?? detail.createdAt)}</small></div><b>{totalRec.toLocaleString('fr-FR')}</b></div><div><span className="campaign-timeline-dot" /><div><strong>Envoi demandé</strong><small>{formatDate(detail.scheduledAt)}</small></div></div>{detail.jobs.slice(0, 4).map((job) => <div key={job.id}><span className={`campaign-timeline-dot ${job.status === 'FAILED' ? 'bad' : ''}`} /><div><strong>{job.kind === 'PREPARE' ? 'Préparation de l’audience' : 'Lot d’envoi'} · {statusLabel(job.status)}</strong><small>{formatDate(job.completedAt ?? job.runAt)}</small></div></div>)}</div></section></div>
         <section className="campaign-detail-card card-surface campaign-events-card"><div className="campaign-section-title"><div><span className="eyebrow text-teal">ACTIVITÉ</span><h2>Événements récents</h2></div><RefreshCw size={17} /></div>{detail.events.length ? <div className="campaign-events-list">{detail.events.map((event, index) => <div key={`${event.type}-${event.occurredAt}-${index}`}><span className={`campaign-event-icon event-${event.type.toLowerCase()}`}>{event.type === 'OPEN' ? <Eye size={13} /> : event.type === 'CLICK' ? <BarChart3 size={13} /> : event.type === 'BOUNCED' || event.type === 'COMPLAINED' ? <CircleAlert size={13} /> : <Check size={13} />}</span><div><strong>{event.type === 'OPEN' ? 'Ouverture observée' : event.type === 'CLICK' ? 'Clic suivi' : event.type === 'BOUNCED' ? 'Rebond reçu' : event.type === 'COMPLAINED' ? 'Plainte reçue' : event.type === 'UNSUBSCRIBED' ? 'Désinscription' : event.type === 'DELIVERED' ? 'Livraison signalée' : event.type === 'SENT' ? 'Accepté par SMTP' : event.type}</strong>{event.url && <small className="campaign-event-url">{event.url}</small>}</div><time>{formatDate(event.occurredAt)}</time></div>)}</div> : <div className="campaign-detail-empty"><Clock3 size={20} /><span>Aucun événement de suivi pour le moment.</span></div>}</section>
       </div>
     );
@@ -604,17 +682,27 @@ export function CampaignsWorkspace() {
 
   return (
     <div className="page-wrap campaigns-page">
-      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 4 · CAMPAGNES</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les signaux de délivrabilité.</p></div><div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Tester score spam</Link><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
+      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> PHASE 4 · CAMPAGNES EN DIRECT</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les envois en temps réel.</p></div><div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Tester score spam</Link><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
       {storageError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{storageError} La migration de campagne doit être appliquée avant d’utiliser cet écran.</span><button type="button" onClick={() => void loadWorkspace()}>Réessayer</button></div>}
       {data && <>
-        <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? `Prêt à envoyer (${(data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} e-mails/j de capacité).` : 'Ajoutez un compte e-mail pour commencer.'}</strong><span>{canSend ? 'Aucun domaine requis : rotation automatique multi-comptes SMTP active et envoi immédiat disponible.' : 'Connectez Gmail, Outlook, Yahoo ou Brevo dans Comptes d’envoi — aucun domaine nécessaire.'}</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>
-        <div className="campaign-top-metrics"><div className="campaign-metric-card card-surface"><span><FileText size={16} /></span><strong>{data.campaigns.length}</strong><small>Campagnes au total</small></div><div className="campaign-metric-card card-surface"><span><Clock3 size={16} /></span><strong>{data.campaigns.filter((item) => ['SCHEDULED', 'SENDING'].includes(item.status)).length}</strong><small>Programmées / actives</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong>{data.campaigns.reduce((sum, item) => sum + item.sentCount, 0).toLocaleString('fr-FR')}</strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong>{data.campaigns.reduce((sum, item) => sum + item.opens, 0).toLocaleString('fr-FR')}</strong><small>Ouvertures observées</small></div></div>
+        <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? `Prêt à envoyer (${(live?.smtp.remainingToday ?? data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} restants / ${(live?.smtp.dailyCapacity ?? data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} e-mails/j).` : 'Ajoutez un compte e-mail pour commencer.'}</strong><span>{canSend ? 'Aucun domaine requis : rotation automatique multi-comptes SMTP active et suivi temps réel activé.' : 'Connectez Gmail, Outlook, Yahoo ou Brevo dans Comptes d’envoi — aucun domaine nécessaire.'}</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>
+        <div className="campaign-top-metrics"><div className="campaign-metric-card card-surface"><span><FileText size={16} /></span><strong><LiveNumber value={data.campaigns.length} /></strong><small>Campagnes au total</small></div><div className="campaign-metric-card card-surface"><span><Clock3 size={16} /></span><strong><LiveNumber value={live?.sendingQueue.remainingActive ?? data.campaigns.reduce((sum, item) => sum + (item.remainingCount ?? 0), 0)} /></strong><small>Restants à envoyer (direct)</small></div><div className="campaign-metric-card card-surface"><span><Send size={16} /></span><strong><LiveNumber value={live?.totals.sentAll ?? data.campaigns.reduce((sum, item) => sum + item.sentCount, 0)} /></strong><small>Acceptés par SMTP</small></div><div className="campaign-metric-card card-surface"><span><Eye size={16} /></span><strong><LiveNumber value={live?.totals.opensAll ?? data.campaigns.reduce((sum, item) => sum + item.opens, 0)} /></strong><small>Ouvertures observées</small></div></div>
       </>}
       <div className="campaign-library-toolbar"><label className="campaign-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher une campagne…" aria-label="Rechercher une campagne" />{query && <button type="button" onClick={() => setQuery('')} aria-label="Effacer"><X size={13} /></button>}</label><label className="campaign-filter-select"><span>État</span><div className="campaign-select-wrap"><select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}><option value="ALL">Tous</option><option value="DRAFT">Brouillons</option><option value="SCHEDULED">Programmées</option><option value="SENDING">En cours</option><option value="PAUSED">En pause</option><option value="COMPLETED">Terminées</option><option value="FAILED">Échecs</option><option value="CANCELLED">Annulées</option></select><ChevronDown size={13} /></div></label><span className="campaign-result-count">{filteredCampaigns.length} résultat{filteredCampaigns.length === 1 ? '' : 's'}</span></div>
-      {loading || loadingDetail ? <div className="campaign-loading"><LoaderCircle size={18} className="campaign-spin" /> Chargement des campagnes…</div> : filteredCampaigns.length ? <div className="campaign-list">{filteredCampaigns.map((campaign) => <article className="campaign-row card-surface" key={campaign.id}>
-        <div className="campaign-row-icon"><Mail size={18} /></div><div className="campaign-row-main"><div className="campaign-row-heading"><h2>{campaign.name}</h2><span className={`campaign-status campaign-status-${statusTone(campaign.status)}`}>{statusLabel(campaign.status)}</span></div><p>{campaign.subject || 'Objet à définir'} <span>·</span> {campaign.sender?.email || 'Rotation automatique SMTP'}</p><div className="campaign-row-meta"><span>{campaign.totalRecipients.toLocaleString('fr-FR')} destinataires</span><span>{campaign.sentCount.toLocaleString('fr-FR')} acceptés</span><span>{campaign.opens.toLocaleString('fr-FR')} ouvertures</span><span>{campaign.clicks.toLocaleString('fr-FR')} clics</span>{campaign.scheduledAt && <span><CalendarClock size={12} /> {formatDate(campaign.scheduledAt)}</span>}</div>{campaign.lastError && <small className="campaign-row-error">{campaign.lastError}</small>}</div>
-        <div className="campaign-row-actions">{campaign.status === 'DRAFT' && <button type="button" className="button-primary button-small" onClick={() => void openCampaign(campaign, 'edit')}><Pencil size={13} /> Modifier</button>}<button type="button" className="button-secondary button-small" onClick={() => void openCampaign(campaign, 'detail')}><BarChart3 size={13} /> Suivi</button>{campaign.status === 'DRAFT' && <button type="button" className="campaign-delete-button" onClick={() => void deleteDraft(campaign)} title="Supprimer le brouillon" aria-label={`Supprimer ${campaign.name}`}><Trash2 size={14} /></button>}{['SCHEDULED', 'SENDING'].includes(campaign.status) && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'pause')} title="Mettre en pause" aria-label="Mettre en pause"><Pause size={14} /></button>}{campaign.status === 'PAUSED' && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'resume')} title="Reprendre" aria-label="Reprendre"><Play size={14} /></button>}</div>
-      </article>)}</div> : <div className="campaign-empty card-surface"><span><Send size={23} /></span><h2>{data?.campaigns.length ? 'Aucune campagne correspondante' : 'Votre première campagne commence ici'}</h2><p>{data?.campaigns.length ? 'Modifiez les filtres ou la recherche.' : 'Choisissez un modèle et une audience. Aucun domaine requis : envoyez immédiatement depuis un ou plusieurs comptes SMTP.'}</p>{data?.campaigns.length ? <button type="button" className="button-secondary button-small" onClick={() => { setQuery(''); setFilterStatus('ALL'); }}>Effacer les filtres</button> : <button type="button" className="button-primary" onClick={startNew}><Plus size={15} /> Créer une campagne</button>}</div>}
+      {loading || loadingDetail ? <div className="campaign-loading"><LoaderCircle size={18} className="campaign-spin" /> Chargement des campagnes…</div> : filteredCampaigns.length ? <div className="campaign-list">{filteredCampaigns.map((campaign) => {
+        const liveRow = live?.campaigns.find((c) => c.id === campaign.id);
+        const rem = liveRow?.remainingCount ?? campaign.remainingCount ?? 0;
+        const pct = liveRow?.progressPct ?? campaign.progressPct ?? 0;
+        const sent = liveRow?.sentCount ?? campaign.sentCount;
+        const opens = liveRow?.opens ?? campaign.opens;
+        const clicks = liveRow?.clicks ?? campaign.clicks;
+        const st = liveRow?.status ?? campaign.status;
+        const showBar = ['SCHEDULED', 'SENDING', 'PAUSED'].includes(st) && campaign.totalRecipients > 0;
+        return <article className="campaign-row card-surface" key={campaign.id}>
+        <div className="campaign-row-icon"><Mail size={18} /></div><div className="campaign-row-main"><div className="campaign-row-heading"><h2>{campaign.name}</h2><span className={`campaign-status campaign-status-${statusTone(st)}`}>{statusLabel(st)}</span>{rem > 0 && <span className="campaign-rem-pill live-tabular"><LiveNumber value={rem} /> restant{rem > 1 ? 's' : ''}</span>}</div><p>{campaign.subject || 'Objet à définir'} <span>·</span> {campaign.sender?.email || 'Rotation automatique SMTP'}</p>{showBar && <div className="dash-mini-track" style={{ margin: '7px 0 8px' }}><div className="dash-mini-fill" style={{ width: `${pct}%` }} /></div>}<div className="campaign-row-meta live-tabular"><span>{campaign.totalRecipients.toLocaleString('fr-FR')} destinataires</span><span><LiveNumber value={sent} /> acceptés</span><span><LiveNumber value={opens} /> ouvertures</span><span><LiveNumber value={clicks} /> clics</span>{campaign.scheduledAt && <span><CalendarClock size={12} /> {formatDate(campaign.scheduledAt)}</span>}</div>{campaign.lastError && <small className="campaign-row-error">{campaign.lastError}</small>}</div>
+        <div className="campaign-row-actions">{st === 'DRAFT' && <button type="button" className="button-primary button-small" onClick={() => void openCampaign(campaign, 'edit')}><Pencil size={13} /> Modifier</button>}<button type="button" className="button-secondary button-small" onClick={() => void openCampaign(campaign, 'detail')}><BarChart3 size={13} /> Suivi</button>{st === 'DRAFT' && <button type="button" className="campaign-delete-button" onClick={() => void deleteDraft(campaign)} title="Supprimer le brouillon" aria-label={`Supprimer ${campaign.name}`}><Trash2 size={14} /></button>}{['SCHEDULED', 'SENDING'].includes(st) && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'pause')} title="Mettre en pause" aria-label="Mettre en pause"><Pause size={14} /></button>}{st === 'PAUSED' && <button type="button" className="campaign-icon-button" onClick={() => void runAction(campaign.id, 'resume')} title="Reprendre" aria-label="Reprendre"><Play size={14} /></button>}</div>
+      </article>;
+      })}</div> : <div className="campaign-empty card-surface"><span><Send size={23} /></span><h2>{data?.campaigns.length ? 'Aucune campagne correspondante' : 'Votre première campagne commence ici'}</h2><p>{data?.campaigns.length ? 'Modifiez les filtres ou la recherche.' : 'Choisissez un modèle et une audience. Aucun domaine requis : envoyez immédiatement depuis un ou plusieurs comptes SMTP.'}</p>{data?.campaigns.length ? <button type="button" className="button-secondary button-small" onClick={() => { setQuery(''); setFilterStatus('ALL'); }}>Effacer les filtres</button> : <button type="button" className="button-primary" onClick={startNew}><Plus size={15} /> Créer une campagne</button>}</div>}
       {data?.warmup?.enabled && <p className="campaign-warmup-note"><ShieldCheck size={14} /> Le warm-up est activé : plafond horaire actuel {data.warmup.hourlyLimit.toLocaleString('fr-FR')} envoi(s). Les plafonds sont réservés atomiquement avant chaque tentative SMTP.</p>}
     </div>
   );

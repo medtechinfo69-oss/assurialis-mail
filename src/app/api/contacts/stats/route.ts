@@ -2,13 +2,15 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { getEnvSmtpTransport } from '@/lib/email/smtp-accounts';
+import { computeQuotaRemaining, utcDayStart } from '@/lib/live-metrics';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const user = await requireUser();
   if (!user) return unauthorized();
-  const [statusRows, flagged, hotLeads, campaignCount, latestImport, enabledSmtpAccounts] = await Promise.all([
+  const dayStart = utcDayStart(new Date());
+  const [statusRows, flagged, hotLeads, campaignCount, latestImport, enabledSmtpAccounts, sentToday, remainingToSend] = await Promise.all([
     prisma.contact.groupBy({ by: ['status'], _count: { _all: true } }),
     prisma.contact.count({ where: { isRoleAddress: true } }),
     prisma.contact.count({ where: { engagementScore: { gte: 70 }, status: 'ACTIVE' } }),
@@ -22,6 +24,12 @@ export async function GET() {
       where: { isEnabled: true },
       select: { fromEmail: true, dailyLimit: true },
     }).catch(() => [] as Array<{ fromEmail: string; dailyLimit: number }>),
+    prisma.campaignDelivery.count({
+      where: { status: { in: ['SENT', 'BOUNCED', 'COMPLAINED', 'UNSUBSCRIBED'] }, sentAt: { gte: dayStart } },
+    }),
+    prisma.campaignDelivery.count({
+      where: { status: { in: ['PENDING', 'SENDING'] }, campaign: { status: { in: ['SCHEDULED', 'SENDING'] } } },
+    }),
   ]);
 
   const counts: Record<string, number> = {};
@@ -47,6 +55,9 @@ export async function GET() {
     campaignCount,
     smtpCount,
     dailyCapacity,
+    sentToday,
+    remainingToday: computeQuotaRemaining(dailyCapacity, sentToday),
+    remainingToSend,
     latestImport,
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { signOut } from 'next-auth/react';
+import { LiveNumber, useLive } from '@/components/live/live-provider';
 import {
   AlertTriangle,
   Activity,
@@ -256,6 +257,7 @@ export function SettingsWorkspace() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showAdminPw, setShowAdminPw] = useState(false);
   const [savingAdmin, setSavingAdmin] = useState(false);
+  const { live } = useLive();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -654,6 +656,13 @@ export function SettingsWorkspace() {
           </button>
         </div>
 
+        <div className="settings-ip-note">
+          <ShieldCheck size={16} />
+          <div>
+            <strong>Changer d’adresse IP d’envoi (VPN vs relais SMTP) :</strong> un VPN personnel ne change pas l’IP de Gmail SMTP (et Vercel serverless ne supporte pas de tunnel VPN OS). Pour envoyer depuis une autre IP propre, ajoutez un relais SMTP dédié ici (ex. <strong>Brevo gratuit</strong> — 300 e-mails/j sur IP mutualisée distincte, ou <strong>Amazon SES IP dédiée</strong> pour une IP réservée).
+          </div>
+        </div>
+
         {data?.error && (
           <div className="campaign-error-banner">
             <AlertTriangle size={15} />
@@ -684,6 +693,17 @@ export function SettingsWorkspace() {
                     </div>
                     <p>
                       <b>{account.label}</b> · {account.host}:{account.port} · Plafond <strong>{account.dailyLimit.toLocaleString('fr-FR')}</strong>/jour
+                      {(() => {
+                        const liveAcc = live?.smtp.accounts.find((a) => a.id === account.id);
+                        if (!liveAcc) return null;
+                        return (
+                          <span className="settings-live-quota live-tabular">
+                            {' · '}
+                            <strong><LiveNumber value={liveAcc.remainingToday} /></strong> restants aujourd’hui
+                            ({liveAcc.sentToday} envoyé{liveAcc.sentToday > 1 ? 's' : ''})
+                          </span>
+                        );
+                      })()}
                     </p>
                     <small className={account.lastTestError ? 'test-err' : account.lastTestedAt ? 'test-ok' : ''}>
                       {account.lastTestError

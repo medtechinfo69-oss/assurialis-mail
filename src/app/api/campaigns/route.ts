@@ -7,6 +7,7 @@ import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignAudienceWhere } from '@/lib/campaign-audience';
 import { campaignReadiness } from '@/lib/campaign-readiness';
 import { getEnvSmtpTransport, isConsumerMailbox } from '@/lib/email/smtp-accounts';
+import { computeCampaignDeliveryProgress } from '@/lib/live-metrics';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,37 +57,52 @@ export async function GET() {
       ...savedTemplates.map((template) => ({ ...template, blocks: template.blocks as unknown as EmailTemplateBlock[], isBuiltin: false })),
     ];
     return NextResponse.json({
-      campaigns: campaigns.map((campaign) => ({
-        id: campaign.id,
-        name: campaign.name,
-        subject: campaign.subject,
-        preheader: campaign.preheader,
-        templateId: campaign.templateId,
-        templateName: campaign.templateName,
-        audience: campaign.audience,
-        sender: campaign.sender ?? (campaign.smtpAccount ? {
-          id: campaign.smtpAccount.id,
-          displayName: campaign.smtpAccount.fromName,
-          email: campaign.smtpAccount.fromEmail,
-          status: campaign.smtpAccount.isEnabled ? 'VERIFIED' : 'DISABLED',
-        } : null),
-        smtpAccountId: campaign.smtpAccountId,
-        status: campaign.status,
-        scheduledAt: campaign.scheduledAt,
-        snapshotAt: campaign.snapshotAt,
-        startedAt: campaign.startedAt,
-        completedAt: campaign.completedAt,
-        totalRecipients: campaign.totalRecipients,
-        sentCount: campaign.sentCount,
-        failedCount: campaign.failedCount,
-        skippedCount: campaign.skippedCount,
-        opens: deliveryMap.get(campaign.id)?._sum.openCount ?? 0,
-        clicks: deliveryMap.get(campaign.id)?._sum.clickCount ?? 0,
-        deliveryStatuses: statusMap.get(campaign.id) ?? {},
-        lastError: campaign.lastError,
-        createdAt: campaign.createdAt,
-        updatedAt: campaign.updatedAt,
-      })),
+      campaigns: campaigns.map((campaign) => {
+        const deliveryStatuses = statusMap.get(campaign.id) ?? {};
+        const progress = computeCampaignDeliveryProgress({
+          status: campaign.status,
+          totalRecipients: campaign.totalRecipients,
+          sentCount: campaign.sentCount,
+          failedCount: campaign.failedCount,
+          skippedCount: campaign.skippedCount,
+          deliveryStatuses,
+        });
+        return {
+          id: campaign.id,
+          name: campaign.name,
+          subject: campaign.subject,
+          preheader: campaign.preheader,
+          templateId: campaign.templateId,
+          templateName: campaign.templateName,
+          audience: campaign.audience,
+          sender: campaign.sender ?? (campaign.smtpAccount ? {
+            id: campaign.smtpAccount.id,
+            displayName: campaign.smtpAccount.fromName,
+            email: campaign.smtpAccount.fromEmail,
+            status: campaign.smtpAccount.isEnabled ? 'VERIFIED' : 'DISABLED',
+          } : null),
+          smtpAccountId: campaign.smtpAccountId,
+          status: campaign.status,
+          scheduledAt: campaign.scheduledAt,
+          snapshotAt: campaign.snapshotAt,
+          startedAt: campaign.startedAt,
+          completedAt: campaign.completedAt,
+          totalRecipients: campaign.totalRecipients,
+          sentCount: campaign.sentCount,
+          failedCount: campaign.failedCount,
+          skippedCount: campaign.skippedCount,
+          pendingCount: progress.pendingCount,
+          inFlightCount: progress.inFlightCount,
+          remainingCount: progress.remainingCount,
+          progressPct: progress.progressPct,
+          opens: deliveryMap.get(campaign.id)?._sum.openCount ?? 0,
+          clicks: deliveryMap.get(campaign.id)?._sum.clickCount ?? 0,
+          deliveryStatuses,
+          lastError: campaign.lastError,
+          createdAt: campaign.createdAt,
+          updatedAt: campaign.updatedAt,
+        };
+      }),
       senders: senders.map((sender) => {
         const readiness = campaignReadiness(sender);
         return {
@@ -126,7 +142,7 @@ export async function GET() {
         startedAt: deliverability.warmupStartedAt,
         hourlyLimit: deliverability.hourlyLimit,
       } : null,
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Campaign workspace load failed:', error instanceof Error ? error.message : 'unknown error');
     return NextResponse.json({

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
@@ -7,7 +7,7 @@ import { campaignAudienceSchema, campaignAudienceWhere, snapshotCampaignAudience
 import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignReadiness } from '@/lib/campaign-readiness';
 import { dispatchPendingCampaignJobs, hasQStashConfigured } from '@/lib/campaign-queue';
-import { runCampaignJobsInline } from '@/lib/campaign-worker';
+import { processCampaignJob, runCampaignJobsInline } from '@/lib/campaign-worker';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -98,17 +98,35 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       },
     });
     if (!hasQStashConfigured() && scheduledAt.getTime() <= now.getTime() + 60_000) {
-      // Direct mode: run PREPARE + SEND batches right away without needing QStash!
-      const inline = await runCampaignJobsInline({ campaignId: id, maxMs: 40_000 });
-      const updated = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true, totalRecipients: true, sentCount: true, failedCount: true, scheduledAt: true } });
+      // Run fast PREPARE batch(es) so PENDING delivery rows exist immediately (e.g. 400 restants),
+      // then stream sending in background via after() so the UI tracks 400 -> 399 -> ... in real time.
+      const prepStart = Date.now();
+      while (Date.now() - prepStart < 6_000) {
+        const nextPrep = await prisma.campaignJob.findFirst({
+          where: { campaignId: id, kind: 'PREPARE', status: 'PENDING' },
+          orderBy: { sequence: 'asc' },
+          select: { id: true },
+        });
+        if (!nextPrep) break;
+        await processCampaignJob(nextPrep.id);
+      }
+      const updated = await prisma.campaign.findUnique({
+        where: { id },
+        select: { id: true, status: true, totalRecipients: true, sentCount: true, failedCount: true, skippedCount: true, scheduledAt: true },
+      });
+      after(async () => {
+        try {
+          await runCampaignJobsInline({ campaignId: id, maxMs: 48_000 });
+        } catch (err) {
+          console.error('Background campaign send failed:', err instanceof Error ? err.message : 'unknown');
+        }
+      });
       return NextResponse.json({
         campaign: updated,
         queued: true,
         directMode: true,
-        inline,
-        message: inline.remaining > 0
-          ? `Envoi démarré (${updated?.sentCount ?? 0} envoyé(s)) ; les restants continuent automatiquement via la tâche planifiée.`
-          : `Campagne envoyée (${updated?.sentCount ?? 0} e-mail(s) accepté(s) par SMTP).`,
+        startedBackground: true,
+        message: `Envoi démarré en temps réel (${updated?.totalRecipients ?? eligibleCount} destinataire(s) prêt(s)).`,
       }, { status: 202 });
     }
     const dispatch = await dispatchPendingCampaignJobs({ campaignId: id, limit: 10 });

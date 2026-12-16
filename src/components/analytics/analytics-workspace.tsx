@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLive } from '@/components/live/live-provider';
 import {
   Area,
   AreaChart,
@@ -177,6 +178,8 @@ export function AnalyticsWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialCampaignId = searchParams.get('campaignId') ?? '';
+  const { live } = useLive();
+  const prevLiveSigRef = useRef<string | null>(null);
 
   const [campaignId, setCampaignId] = useState(initialCampaignId);
   const [days, setDays] = useState('90');
@@ -199,9 +202,11 @@ export function AnalyticsWorkspace() {
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const loadAnalytics = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const loadAnalytics = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const qs = new URLSearchParams();
       if (campaignId) qs.set('campaignId', campaignId);
@@ -216,15 +221,30 @@ export function AnalyticsWorkspace() {
       if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de charger les analyses.');
       setData(payload as AnalyticsPayload);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors du chargement des analyses.');
+      if (!silent) setError(err instanceof Error ? err.message : 'Erreur lors du chargement des analyses.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [campaignId, days, excludeMachineOpens, filter, debouncedQuery, page]);
 
   useEffect(() => {
     void loadAnalytics();
   }, [loadAnalytics]);
+
+  const liveSig = live
+    ? `${live.totals.sentAll}|${live.totals.opensAll}|${live.totals.clicksAll}|${live.sendingQueue.remainingActive}|${live.recentEvents[0]?.id ?? ''}`
+    : '';
+  useEffect(() => {
+    if (!liveSig) return;
+    if (prevLiveSigRef.current === null) {
+      prevLiveSigRef.current = liveSig;
+      return;
+    }
+    if (prevLiveSigRef.current !== liveSig) {
+      prevLiveSigRef.current = liveSig;
+      void loadAnalytics(true);
+    }
+  }, [liveSig, loadAnalytics]);
 
   function handleCampaignChange(nextId: string) {
     setCampaignId(nextId);

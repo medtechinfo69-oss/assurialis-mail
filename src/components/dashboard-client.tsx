@@ -5,47 +5,80 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
 import {
-  ArrowRight, ArrowUpRight, AtSign, BarChart3, Check, ChevronRight,
-  CircleHelp, FileUp, HeartHandshake, MailCheck, Plus, ShieldAlert,
+  Activity, ArrowRight, ArrowUpRight, AtSign, BarChart3, Check, ChevronRight,
+  CircleAlert, CircleHelp, Clock3, Eye, FileUp, MailCheck,
+  MousePointerClick, Pause, Play, Plus, RefreshCw, Send, ShieldAlert,
   Sparkles, UsersRound, Zap,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { formatDate } from '@/lib/utils';
-
-type Stats = {
-  total: number;
-  active: number;
-  unsubscribed: number;
-  bounced: number;
-  complained: number;
-  flagged: number;
-  hotLeads: number;
-  campaignCount?: number;
-  smtpCount?: number;
-  dailyCapacity?: number;
-  latestImport: null | { id: string; originalName: string; status: string; totalRows: number; processedRows: number; createdAt: string };
-};
-
-const initialStats: Stats = {
-  total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0,
-  flagged: 0, hotLeads: 0, campaignCount: 0, smtpCount: 0, dailyCapacity: 0, latestImport: null,
-};
+import { LiveNumber, useLive } from '@/components/live/live-provider';
+import {
+  describeActivityActionFr,
+  describeCampaignEventFr,
+  formatRelativeTimeFr,
+} from '@/lib/live-metrics';
 
 export function DashboardClient() {
-  const [stats, setStats] = useState<Stats>(initialStats);
-  const [loading, setLoading] = useState(true);
+  const { live, loading, error, lastUpdatedAt, paused, setPaused, refresh, connected } = useLive();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [busyCampaignId, setBusyCampaignId] = useState<string | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+
+  // Keep relative timestamps ("Il y a 8 s") ticking accurately on screen.
   useEffect(() => {
-    fetch('/api/contacts/stats', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then(setStats)
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    const id = window.setInterval(() => setNowMs(Date.now()), 5_000);
+    return () => window.clearInterval(id);
   }, []);
 
-  const smtpSummary = { count: stats.smtpCount ?? 0, capacity: stats.dailyCapacity ?? 0 };
+  async function handleManualRefresh() {
+    setManualRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setManualRefreshing(false);
+    }
+  }
 
-  const hasContacts = stats.total > 0;
-  const hasSmtp = smtpSummary.count > 0;
-  const hasCampaign = (stats.campaignCount ?? 0) > 0;
+  async function toggleCampaign(campaignId: string, action: 'pause' | 'resume') {
+    setBusyCampaignId(campaignId);
+    try {
+      const res = await fetch(`/api/campaigns/${encodeURIComponent(campaignId)}/actions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 202) {
+        throw new Error(typeof payload.error === 'string' ? payload.error : 'Action impossible.');
+      }
+      toast.success(action === 'pause' ? 'Campagne mise en pause.' : 'Reprise lancée en temps réel.');
+      await refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Action impossible.');
+    } finally {
+      setBusyCampaignId(null);
+    }
+  }
+
+  const contacts = live?.contacts ?? { total: 0, active: 0, unsubscribed: 0, bounced: 0, complained: 0, flagged: 0, hotLeads: 0 };
+  const smtp = live?.smtp ?? { count: 0, dailyCapacity: 0, sentToday: 0, remainingToday: 0, autoRotateSentToday: 0, envFromEmail: null, accounts: [] };
+  const queue = live?.sendingQueue ?? {
+    activeCampaignsCount: 0, pausedCampaignsCount: 0, totalRecipientsActive: 0,
+    sentActive: 0, failedActive: 0, skippedActive: 0, pendingDeliveries: 0,
+    inFlightDeliveries: 0, remainingActive: 0, sentLast60s: 0, etaMinutes: null,
+  };
+  const today = live?.today ?? { sent: 0, delivered: 0, opens: 0, clicks: 0, bounces: 0, complained: 0, unsubscribed: 0, failed: 0 };
+  const totals = live?.totals ?? { campaignCount: 0, templateCount: 0, domainCount: 0, sentAll: 0, failedAll: 0, skippedAll: 0, opensAll: 0, clicksAll: 0 };
+  const latestImport = live?.imports.activeJob ?? live?.imports.latestImport ?? null;
+  const activeCampaigns = (live?.campaigns ?? []).filter((c) => ['SENDING', 'SCHEDULED', 'PAUSED'].includes(c.status));
+  const recentEvents = live?.recentEvents ?? [];
+  const recentActivity = live?.recentActivity ?? [];
+  const quotaPct = smtp.dailyCapacity > 0 ? Math.min(100, Math.round((smtp.sentToday / smtp.dailyCapacity) * 100)) : 0;
+
+  const hasContacts = contacts.total > 0;
+  const hasSmtp = smtp.count > 0;
+  const hasCampaign = totals.campaignCount > 0;
   const checks = [
     { label: 'Configurer vos comptes d’envoi', detail: 'Ajoutez Gmail, Outlook, Yahoo ou Brevo — aucun domaine requis', href: '/settings', done: hasSmtp, icon: AtSign },
     { label: 'Importer vos contacts', detail: 'Importer votre liste CSV ou Excel (consentements RGPD)', href: '/contacts/import', done: hasContacts, icon: FileUp },
@@ -54,9 +87,18 @@ export function DashboardClient() {
   ];
   const completed = checks.filter((step) => step.done).length;
 
+  const updatedLabel = lastUpdatedAt
+    ? new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(lastUpdatedAt)
+    : '—';
+
+  const queueProcessed = Math.max(0, queue.totalRecipientsActive - queue.remainingActive);
+  const queueProgressPct = queue.totalRecipientsActive > 0
+    ? Math.min(100, Math.round((queueProcessed / queue.totalRecipientsActive) * 100))
+    : 0;
+
   return (
     <motion.div className="page-wrap dashboard-page" initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: 'easeOut' }}>
-      {/* Prominent Branded Hero Banner with full crisp Assurialis logo */}
+      {/* Hero Banner with live control bar */}
       <section className="dashboard-hero-banner card-surface">
         <div className="dashboard-hero-left">
           <div className="dashboard-logo-showcase">
@@ -69,22 +111,295 @@ export function DashboardClient() {
             />
           </div>
           <div className="dashboard-hero-copy">
-            <div className="eyebrow text-teal"><span className="eyebrow-dot" /> VOTRE ESPACE ASSURIALIS</div>
-            <h1>Bonjour, bienvenue sur votre espace e-mail.</h1>
-            <p>Pilotez vos contacts, campagnes, score anti-spam, automatisations et analyses en toute confiance.</p>
+            <div className="eyebrow text-teal">
+              <span className="eyebrow-dot" /> TABLEAU DE BORD EN TEMPS RÉEL
+            </div>
+            <h1>Bonjour, suivez votre espace en direct.</h1>
+            <p>Chaque envoi, quota restant, ouverture, clic et inscription s’actualise automatiquement depuis la base de données.</p>
+            <div className="dash-live-toolbar">
+              <span className={`dash-live-pill ${connected ? 'is-live' : 'is-paused'}`}>
+                <span className={`live-dot ${connected ? 'live-dot-pulse' : 'live-dot-muted'}`} />
+                {error
+                  ? error
+                  : paused
+                    ? 'Temps réel en pause'
+                    : live?.hasActiveWork
+                      ? 'En direct · cadence rapide (1,5 s)'
+                      : 'En direct · synchro auto (5 s)'}
+              </span>
+              <span className="dash-live-time live-tabular">Màj : {updatedLabel}</span>
+              <button type="button" className="dash-live-btn" onClick={() => setPaused(!paused)}>
+                {paused ? <><Play size={13} /> Reprendre</> : <><Pause size={13} /> Pause</>}
+              </button>
+              <button type="button" className="dash-live-btn" onClick={() => void handleManualRefresh()} disabled={manualRefreshing}>
+                <RefreshCw size={13} className={manualRefreshing ? 'campaign-spin' : ''} /> Actualiser
+              </button>
+            </div>
           </div>
         </div>
         <div className="heading-actions">
           <Link href="/contacts/import" className="button-secondary"><FileUp size={17} /> Importer</Link>
-          <Link href="/contacts?new=1" className="button-primary"><Plus size={18} /> Ajouter un contact</Link>
+          <Link href="/campaigns" className="button-primary"><Plus size={18} /> Nouvelle campagne</Link>
         </div>
       </section>
 
+      {/* Live Sending Queue Monitor — prominently shows 400 -> 399 -> ... countdown! */}
+      {activeCampaigns.length > 0 && (
+        <section className="dash-queue-panel card-surface" aria-live="polite">
+          <div className="dash-queue-head">
+            <div>
+              <div className="eyebrow text-teal">
+                <span className="live-dot live-dot-pulse" /> FILE D’ENVOI EN DIRECT
+              </div>
+              <h2>
+                {queue.activeCampaignsCount > 0
+                  ? 'Progression des envois en cours'
+                  : 'Campagne(s) en pause'}
+              </h2>
+            </div>
+            <div className="dash-queue-hero-counter">
+              <span className="dash-queue-hero-label">Restants à envoyer</span>
+              <strong className="dash-queue-hero-num">
+                <LiveNumber value={queue.remainingActive} />
+              </strong>
+              <span className="dash-queue-hero-sub live-tabular">
+                sur {queue.totalRecipientsActive.toLocaleString('fr-FR')} destinataires
+              </span>
+            </div>
+          </div>
+
+          <div className="dash-progress-track">
+            <div className="dash-progress-fill" style={{ width: `${queueProgressPct}%` }} />
+          </div>
+
+          <div className="dash-queue-stats">
+            <div><span>Envoyés</span><strong><LiveNumber value={queue.sentActive} /></strong></div>
+            <div><span>En vol (SMTP)</span><strong><LiveNumber value={queue.inFlightDeliveries} /></strong></div>
+            <div><span>Échecs</span><strong><LiveNumber value={queue.failedActive} /></strong></div>
+            <div><span>Vitesse réelle</span><strong className="live-tabular">{queue.sentLast60s} / min</strong></div>
+            <div><span>Fin estimée</span><strong className="live-tabular">{queue.etaMinutes === null ? '—' : queue.etaMinutes === 0 ? 'Terminé' : `~${queue.etaMinutes} min`}</strong></div>
+            <div><span>Avancement</span><strong className="live-tabular">{queueProgressPct} %</strong></div>
+          </div>
+
+          <div className="dash-active-campaigns">
+            {activeCampaigns.map((c) => (
+              <div key={c.id} className="dash-active-row">
+                <div className="dash-active-info">
+                  <div className="dash-active-title">
+                    <strong>{c.name}</strong>
+                    <span className={`campaign-status campaign-status-${c.status === 'SENDING' ? 'active' : c.status === 'PAUSED' ? 'paused' : 'scheduled'}`}>
+                      {c.status === 'SENDING' ? 'En cours' : c.status === 'PAUSED' ? 'En pause' : 'Programmée'}
+                    </span>
+                  </div>
+                  <div className="dash-active-bar-wrap">
+                    <div className="dash-mini-track">
+                      <div className="dash-mini-fill" style={{ width: `${c.progressPct}%` }} />
+                    </div>
+                    <span className="live-tabular">
+                      <strong><LiveNumber value={c.remainingCount} /></strong> restant{c.remainingCount > 1 ? 's' : ''} · <LiveNumber value={c.sentCount} /> / {c.totalRecipients.toLocaleString('fr-FR')} envoyé{c.sentCount > 1 ? 's' : ''} ({c.progressPct} %)
+                    </span>
+                  </div>
+                  {c.lastError && <small className="dash-active-err">{c.lastError}</small>}
+                </div>
+                <div className="dash-active-actions">
+                  {(c.status === 'SENDING' || c.status === 'SCHEDULED') && (
+                    <button
+                      type="button"
+                      className="button-secondary button-small"
+                      disabled={busyCampaignId === c.id}
+                      onClick={() => void toggleCampaign(c.id, 'pause')}
+                    >
+                      <Pause size={13} /> Pause
+                    </button>
+                  )}
+                  {c.status === 'PAUSED' && (
+                    <button
+                      type="button"
+                      className="button-primary button-small"
+                      disabled={busyCampaignId === c.id}
+                      onClick={() => void toggleCampaign(c.id, 'resume')}
+                    >
+                      <Play size={13} /> Reprendre
+                    </button>
+                  )}
+                  <Link href="/campaigns" className="button-secondary button-small">
+                    Suivre <ArrowRight size={13} />
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Primary Real-Time KPIs */}
       <section className="dashboard-metrics">
-        <MetricCard icon={UsersRound} label="Contacts au total" value={stats.total} note="Dans votre base RGPD" tint="navy" loading={loading} />
-        <MetricCard icon={HeartHandshake} label="Contacts actifs" value={stats.active} note={stats.total ? `${Math.round((stats.active / stats.total) * 100)} % de votre base` : 'Prêts à recevoir vos messages'} tint="teal" loading={loading} />
-        <MetricCard icon={AtSign} label="Capacité / jour" value={smtpSummary.capacity} note={`${smtpSummary.count} compte(s) d’envoi actif(s)`} tint="gold" loading={loading} />
-        <MetricCard icon={Sparkles} label="Leads engagés" value={stats.hotLeads} note="Score d’engagement élevé" tint="violet" loading={loading} />
+        <MetricCard
+          icon={Send}
+          label="Restants en file"
+          value={queue.remainingActive}
+          note={queue.activeCampaignsCount > 0 ? `${queue.activeCampaignsCount} campagne(s) active(s) · ${queue.sentLast60s}/min` : 'Aucune campagne en cours d’envoi'}
+          tint="teal"
+          loading={loading}
+          highlight={queue.remainingActive > 0}
+        />
+        <MetricCard
+          icon={AtSign}
+          label="Quota restant / jour"
+          value={smtp.remainingToday}
+          note={`${smtp.sentToday.toLocaleString('fr-FR')} envoyé(s) aujourd’hui sur ${smtp.dailyCapacity.toLocaleString('fr-FR')} (${smtp.count} SMTP)`}
+          tint="gold"
+          loading={loading}
+        />
+        <MetricCard
+          icon={UsersRound}
+          label="Contacts au total"
+          value={contacts.total}
+          note={`${contacts.active.toLocaleString('fr-FR')} actif(s) · ${contacts.total ? `${Math.round((contacts.active / contacts.total) * 100)} %` : '0 %'} exploitables`}
+          tint="navy"
+          loading={loading}
+        />
+        <MetricCard
+          icon={Sparkles}
+          label="Leads engagés"
+          value={contacts.hotLeads}
+          note="Score d’engagement ≥ 70"
+          tint="violet"
+          loading={loading}
+        />
+      </section>
+
+      {/* Secondary Real-Time Today Telemetry */}
+      <section className="dash-today-strip">
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-blue"><MailCheck size={16} /></span>
+          <div>
+            <strong><LiveNumber value={today.sent} /></strong>
+            <small>Envoyés aujourd’hui</small>
+          </div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-teal"><Eye size={16} /></span>
+          <div>
+            <strong><LiveNumber value={today.opens} /></strong>
+            <small>Ouvertures aujourd’hui</small>
+          </div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-indigo"><MousePointerClick size={16} /></span>
+          <div>
+            <strong><LiveNumber value={today.clicks} /></strong>
+            <small>Clics aujourd’hui</small>
+          </div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-amber"><CircleAlert size={16} /></span>
+          <div>
+            <strong><LiveNumber value={today.bounces + today.unsubscribed + today.failed} /></strong>
+            <small>Rebonds / désinscr. / échecs</small>
+          </div>
+        </div>
+      </section>
+
+      {/* Live Daily Quota & SMTP Accounts + Live Event Stream */}
+      <section className="dash-realtime-grid">
+        <div className="card-surface dash-panel">
+          <div className="dash-panel-head">
+            <div>
+              <span className="eyebrow text-teal">CAPACITÉ EN DIRECT</span>
+              <h2>Quotas SMTP du jour</h2>
+            </div>
+            <Link href="/settings" className="text-link">Gérer <ArrowUpRight size={15} /></Link>
+          </div>
+
+          <div className="dash-quota-overall">
+            <div className="dash-quota-row-top">
+              <strong>Global · {smtp.dailyCapacity.toLocaleString('fr-FR')} e-mails/j</strong>
+              <span className="live-tabular">
+                <b><LiveNumber value={smtp.remainingToday} /></b> restant{smtp.remainingToday > 1 ? 's' : ''} ({quotaPct} % utilisé)
+              </span>
+            </div>
+            <div className="dash-progress-track">
+              <div className={`dash-progress-fill ${quotaPct >= 90 ? 'is-danger' : quotaPct >= 70 ? 'is-warn' : ''}`} style={{ width: `${quotaPct}%` }} />
+            </div>
+          </div>
+
+          <div className="dash-smtp-list">
+            {smtp.accounts.map((acc) => {
+              const pct = acc.dailyLimit > 0 ? Math.min(100, Math.round((acc.sentToday / acc.dailyLimit) * 100)) : 0;
+              return (
+                <div key={acc.id} className="dash-smtp-row">
+                  <div className="dash-quota-row-top">
+                    <span><strong>{acc.label}</strong> <small>{acc.fromEmail}</small></span>
+                    <span className="live-tabular">
+                      <b><LiveNumber value={acc.remainingToday} /></b> restants / {acc.dailyLimit}
+                    </span>
+                  </div>
+                  <div className="dash-mini-track">
+                    <div className={`dash-mini-fill ${pct >= 90 ? 'is-danger' : ''}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+            {smtp.envFromEmail && (
+              <div className="dash-smtp-row">
+                <div className="dash-quota-row-top">
+                  <span><strong>SMTP principal (env)</strong> <small>{smtp.envFromEmail}</small></span>
+                  <span className="live-tabular">
+                    <b><LiveNumber value={Math.max(0, 400 - smtp.autoRotateSentToday)} /></b> restants / 400
+                  </span>
+                </div>
+                <div className="dash-mini-track">
+                  <div className="dash-mini-fill" style={{ width: `${Math.min(100, Math.round((smtp.autoRotateSentToday / 400) * 100))}%` }} />
+                </div>
+              </div>
+            )}
+            {!smtp.accounts.length && smtp.autoRotateSentToday > 0 && !smtp.envFromEmail && (
+              <div className="dash-smtp-note">Rotation automatique : <strong className="live-tabular">{smtp.autoRotateSentToday}</strong> e-mail(s) envoyé(s) aujourd’hui.</div>
+            )}
+            {smtp.count === 0 && (
+              <div className="dash-empty-inline">Aucun compte SMTP actif. <Link href="/settings">Ajouter un compte</Link></div>
+            )}
+          </div>
+
+          <div className="dash-hourly-note">
+            <Clock3 size={14} />
+            <span className="live-tabular">
+              Plafond horaire : <strong>{live?.deliverability.sentThisHour ?? 0}</strong> / {live?.deliverability.hourlyLimit ?? 100} utilisé(s) cette heure (<strong>{live?.deliverability.remainingThisHour ?? 100}</strong> restants).
+            </span>
+          </div>
+        </div>
+
+        <div className="card-surface dash-panel">
+          <div className="dash-panel-head">
+            <div>
+              <span className="eyebrow text-teal">FLUX TEMPS RÉEL</span>
+              <h2>Derniers événements e-mail</h2>
+            </div>
+            <Link href="/analytics" className="text-link">Analyses <ArrowUpRight size={15} /></Link>
+          </div>
+          {recentEvents.length > 0 ? (
+            <div className="dash-event-feed">
+              {recentEvents.slice(0, 7).map((ev) => (
+                <div key={ev.id} className="dash-event-row">
+                  <span className={`dash-ev-dot dash-ev-${ev.type.toLowerCase()}`}>
+                    {ev.type === 'OPEN' ? <Eye size={13} /> : ev.type === 'CLICK' ? <MousePointerClick size={13} /> : ev.type === 'BOUNCED' || ev.type === 'COMPLAINED' || ev.type === 'FAILED' ? <CircleAlert size={13} /> : <Send size={13} />}
+                  </span>
+                  <div className="dash-ev-body">
+                    <strong>{describeCampaignEventFr(ev.type)}</strong>
+                    <span>{ev.contactName ? `${ev.contactName} · ` : ''}{ev.contactEmail} — <em>{ev.campaignName}</em></span>
+                  </div>
+                  <time className="live-tabular">{formatRelativeTimeFr(ev.occurredAt, nowMs)}</time>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="dash-empty-inline">
+              <Activity size={18} />
+              <span>Aucun événement e-mail enregistré pour le moment. Les vrais envois, ouvertures et clics apparaîtront ici en direct.</span>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Quick Action Modules */}
@@ -101,7 +416,7 @@ export function DashboardClient() {
           <span className="quick-icon q-teal"><Zap size={21} /></span>
           <div>
             <strong>Automatisations & formulaires</strong>
-            <span>Bienvenue, relances et formulaires RGPD</span>
+            <span className="live-tabular">{live ? `${live.automations.active} active(s) · ${live.automations.totalSubmissions} inscription(s)` : 'Bienvenue, relances et formulaires RGPD'}</span>
           </div>
           <ArrowUpRight size={18} className="quick-arrow" />
         </Link>
@@ -109,7 +424,7 @@ export function DashboardClient() {
           <span className="quick-icon q-navy"><BarChart3 size={21} /></span>
           <div>
             <strong>Analyses & rapports</strong>
-            <span>Taux d’ouverture, clics, Excel & PDF</span>
+            <span className="live-tabular">{live ? `${totals.sentAll.toLocaleString('fr-FR')} envoyés · ${totals.opensAll.toLocaleString('fr-FR')} ouv. · ${totals.clicksAll.toLocaleString('fr-FR')} clics` : 'Taux d’ouverture, clics, Excel & PDF'}</span>
           </div>
           <ArrowUpRight size={18} className="quick-arrow" />
         </Link>
@@ -148,18 +463,29 @@ export function DashboardClient() {
         </div>
 
         <div className="side-stack">
-          <div className="campaign-teaser card-surface">
-            <div className="teaser-top">
-              <span className="teaser-icon"><MailCheck size={20} /></span>
-              <span className="badge-draft">Phases 1–7 actives</span>
+          <div className="card-surface dash-panel">
+            <div className="dash-panel-head">
+              <div>
+                <span className="eyebrow text-teal">JOURNAL EN DIRECT</span>
+                <h2>Activité récente</h2>
+              </div>
+              <Link href="/automations" className="text-link">Voir tout <ArrowUpRight size={14} /></Link>
             </div>
-            <h3>Plateforme complète prête à l’emploi.</h3>
-            <p>Multi-expéditeurs SMTP, vérification anti-spam, automatisations, formulaires RGPD et analyses complètes.</p>
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-              <Link href="/analytics" className="text-link">Ouvrir les analyses <ArrowUpRight size={16} /></Link>
-              <Link href="/campaigns" className="text-link">Campagnes <ArrowUpRight size={16} /></Link>
-            </div>
-            <div className="teaser-decoration"><span /><span /><span /></div>
+            {recentActivity.length > 0 ? (
+              <div className="dash-activity-list">
+                {recentActivity.slice(0, 6).map((log) => (
+                  <div key={log.id} className="dash-activity-row">
+                    <div>
+                      <strong>{describeActivityActionFr(log.action)}</strong>
+                      <small>{log.actor}</small>
+                    </div>
+                    <time className="live-tabular">{formatRelativeTimeFr(log.createdAt, nowMs)}</time>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="dash-empty-inline">Aucune activité enregistrée.</div>
+            )}
           </div>
 
           <div className="latest-import card-surface">
@@ -170,15 +496,17 @@ export function DashboardClient() {
             </div>
             {loading ? (
               <div className="skeleton skeleton-line" />
-            ) : stats.latestImport ? (
+            ) : latestImport ? (
               <div className="latest-import-detail">
-                <span>{stats.latestImport.originalName}</span>
-                <small>
-                  {stats.latestImport.status === 'COMPLETED'
-                    ? 'Import terminé'
-                    : stats.latestImport.status === 'PROCESSING'
-                      ? `${stats.latestImport.processedRows}/${stats.latestImport.totalRows} lignes traitées`
-                      : 'En attente'} · {formatDate(stats.latestImport.createdAt)}
+                <span>{latestImport.originalName}</span>
+                <small className="live-tabular">
+                  {latestImport.status === 'COMPLETED'
+                    ? `Import terminé (${latestImport.importedCount} ajouté(s))`
+                    : latestImport.status === 'PROCESSING' || latestImport.status === 'PREPARING'
+                      ? `En cours · ${latestImport.processedRows}/${latestImport.totalRows} lignes`
+                      : latestImport.status === 'FAILED'
+                        ? 'Import échoué'
+                        : 'En attente'} · {formatDate(latestImport.createdAt)}
                 </small>
               </div>
             ) : (
@@ -193,23 +521,41 @@ export function DashboardClient() {
 
       <div className="dashboard-footnote">
         <span className="footnote-icon"><CircleHelp size={17} /></span>
-        <span>Votre espace est privé et chiffré. Vos identifiants SMTP et fichiers d’import sont protégés côté serveur.</span>
+        <span>Données 100 % réelles issues de PostgreSQL — aucun chiffre simulé. Vos identifiants SMTP sont chiffrés côté serveur.</span>
         <Link href="/settings">Gérer mes comptes d’envoi <ArrowRight size={14} /></Link>
       </div>
     </motion.div>
   );
 }
 
-function MetricCard({ icon: Icon, label, value, note, tint, loading }: { icon: typeof UsersRound; label: string; value: number; note: string; tint: string; loading: boolean }) {
+function MetricCard({
+  icon: Icon,
+  label,
+  value,
+  note,
+  tint,
+  loading,
+  highlight = false,
+}: {
+  icon: typeof UsersRound;
+  label: string;
+  value: number;
+  note: string;
+  tint: string;
+  loading: boolean;
+  highlight?: boolean;
+}) {
   return (
-    <article className="metric-card card-surface">
+    <article className={`metric-card card-surface${highlight ? ' metric-card-live' : ''}`}>
       <div className="metric-top">
         <span className={`metric-icon metric-${tint}`}><Icon size={21} /></span>
-        <span className="metric-dots">•••</span>
+        {highlight ? <span className="metric-live-tag"><span className="live-dot live-dot-pulse" /> LIVE</span> : <span className="metric-dots">•••</span>}
       </div>
-      <div className="metric-value">{loading ? <span className="skeleton skeleton-number" /> : value.toLocaleString('fr-FR')}</div>
+      <div className="metric-value">
+        {loading ? <span className="skeleton skeleton-number" /> : <LiveNumber value={value} />}
+      </div>
       <div className="metric-label">{label}</div>
-      <div className="metric-note">{note}</div>
+      <div className="metric-note live-tabular">{note}</div>
     </article>
   );
 }

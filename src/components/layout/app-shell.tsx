@@ -10,6 +10,7 @@ import {
   LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, X, Zap,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
+import { useLiveOptional } from '@/components/live/live-provider';
 
 const navigation = [
   { label: 'Tableau de bord', href: '/dashboard', icon: LayoutDashboard },
@@ -25,6 +26,14 @@ const navigation = [
 export function AppShell({ children, userEmail }: { children: React.ReactNode; userEmail: string }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const liveCtx = useLiveOptional();
+  const live = liveCtx?.live ?? null;
+  const remainingSending = live?.sendingQueue.remainingActive ?? 0;
+  const isActivelySending = (live?.sendingQueue.activeCampaignsCount ?? 0) > 0;
+  const lastTimeLabel = liveCtx?.lastUpdatedAt
+    ? new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(liveCtx.lastUpdatedAt)
+    : null;
+
   const active = navigation.find((item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href)));
   const displayName = userEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Administrateur';
   const sideContent = (
@@ -44,10 +53,22 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
         {navigation.map((item) => {
           const Icon = item.icon;
           const isActive = active?.href === item.href;
+          let badgeText: string | null = null;
+          let badgeTone = '';
+          if (item.href === '/campaigns' && remainingSending > 0) {
+            badgeText = remainingSending.toLocaleString('fr-FR');
+            badgeTone = 'nav-badge-sending';
+          } else if (item.href === '/contacts' && live && live.contacts.total > 0) {
+            badgeText = live.contacts.total.toLocaleString('fr-FR');
+          } else if (item.href === '/automations' && live && live.automations.active > 0) {
+            badgeText = String(live.automations.active);
+            badgeTone = 'nav-badge-teal';
+          }
           return (
             <Link key={item.href} href={item.href} prefetch={true} onClick={() => setMobileOpen(false)} className={cn('nav-link', isActive && 'nav-link-active')}>
               <Icon size={19} strokeWidth={isActive ? 2.3 : 2} />
               <span>{item.label}</span>
+              {badgeText && <span className={cn('nav-live-badge live-tabular', badgeTone)}>{badgeText}</span>}
             </Link>
           );
         })}
@@ -87,7 +108,32 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
             </div>
           </div>
           <div className="topbar-right">
-            <span className="topbar-env"><span className="live-dot" /> Espace sécurisé</span>
+            {isActivelySending ? (
+              <Link href="/campaigns" className="topbar-env topbar-env-sending" title="Voir la file d’envoi en direct">
+                <span className="live-dot live-dot-pulse" />
+                <span className="live-tabular">Envoi · {remainingSending.toLocaleString('fr-FR')} restant{remainingSending > 1 ? 's' : ''}</span>
+              </Link>
+            ) : liveCtx ? (
+              <button
+                type="button"
+                className={cn('topbar-env topbar-env-btn', (liveCtx.paused || liveCtx.error) && 'topbar-env-paused')}
+                onClick={() => liveCtx.setPaused(!liveCtx.paused)}
+                title={liveCtx.paused ? 'Reprendre le suivi temps réel' : 'Mettre le suivi temps réel en pause'}
+              >
+                <span className={cn('live-dot', liveCtx.connected && 'live-dot-pulse', (liveCtx.paused || liveCtx.error) && 'live-dot-muted')} />
+                <span className="live-tabular">
+                  {liveCtx.error
+                    ? liveCtx.error
+                    : liveCtx.paused
+                      ? 'Pause'
+                      : lastTimeLabel
+                        ? `En direct · ${lastTimeLabel}`
+                        : 'Connexion…'}
+                </span>
+              </button>
+            ) : (
+              <span className="topbar-env"><span className="live-dot" /> Espace sécurisé</span>
+            )}
             <Link href="/settings" className="topbar-icon" aria-label="Paramètres" title="Paramètres & SMTP"><Settings2 size={18} /></Link>
             <div className="topbar-avatar">{initials(displayName, 'A')}</div>
           </div>

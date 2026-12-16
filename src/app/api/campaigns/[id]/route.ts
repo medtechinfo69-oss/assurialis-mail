@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignAudienceWhere } from '@/lib/campaign-audience';
+import { computeCampaignDeliveryProgress } from '@/lib/live-metrics';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,6 +42,14 @@ export async function GET(_request: Request, { params }: RouteContext) {
     }),
   ]);
   const deliveryStatuses = Object.fromEntries(deliveryStats.map((row) => [row.status, row._count._all]));
+  const progress = computeCampaignDeliveryProgress({
+    status: campaign.status,
+    totalRecipients: campaign.totalRecipients,
+    sentCount: campaign.sentCount,
+    failedCount: campaign.failedCount,
+    skippedCount: campaign.skippedCount,
+    deliveryStatuses,
+  });
   return NextResponse.json({
     campaign: {
       ...campaign,
@@ -52,13 +61,17 @@ export async function GET(_request: Request, { params }: RouteContext) {
       } : null),
       opens: eventStats._sum.openCount ?? 0,
       clicks: eventStats._sum.clickCount ?? 0,
+      pendingCount: progress.pendingCount,
+      inFlightCount: progress.inFlightCount,
+      remainingCount: progress.remainingCount,
+      progressPct: progress.progressPct,
       deliveryStatuses,
       deliveryStats: Object.fromEntries(deliveryStats.map((row) => [row.status, {
         count: row._count._all, opens: row._sum.openCount ?? 0, clicks: row._sum.clickCount ?? 0,
       }])),
       events: recentEvents,
     },
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function PATCH(request: NextRequest, { params }: RouteContext) {

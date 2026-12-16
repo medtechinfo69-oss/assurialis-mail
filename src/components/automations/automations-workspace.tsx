@@ -1,8 +1,9 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
+import { useLive } from '@/components/live/live-provider';
 import {
   Activity,
   AlertCircle,
@@ -262,8 +263,8 @@ export function AutomationsWorkspace() {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [wfRes, formRes, logRes] = await Promise.all([
         fetch('/api/automations', { cache: 'no-store' }),
@@ -283,11 +284,28 @@ export function AutomationsWorkspace() {
       setForms(Array.isArray(formData.forms) ? formData.forms : []);
       setLogs(Array.isArray(logData.logs) ? logData.logs : []);
     } catch {
-      toast.error('Impossible de charger les automatisations.');
+      if (!silent) toast.error('Impossible de charger les automatisations.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [testEmail]);
+
+  const { live } = useLive();
+  const prevLiveSigRef = useRef<string | null>(null);
+  const liveSig = live
+    ? `${live.automations.totalRuns}|${live.automations.totalSubmissions}|${live.automations.active}|${live.automations.formsActive}|${live.recentActivity[0]?.id ?? ''}`
+    : '';
+  useEffect(() => {
+    if (!liveSig) return;
+    if (prevLiveSigRef.current === null) {
+      prevLiveSigRef.current = liveSig;
+      return;
+    }
+    if (prevLiveSigRef.current !== liveSig) {
+      prevLiveSigRef.current = liveSig;
+      void loadAll(true);
+    }
+  }, [liveSig, loadAll]);
 
   useEffect(() => {
     void loadAll();

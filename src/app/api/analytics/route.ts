@@ -310,7 +310,7 @@ export async function GET(request: NextRequest) {
         pages: Math.max(1, Math.ceil(totalFiltered / pageSize)),
       },
       truncated: deliveriesRaw.length >= 10_000 || eventsRaw.length >= 30_000,
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Analytics load failed:', error instanceof Error ? error.message : 'unknown error');
     return NextResponse.json({ error: 'Impossible de charger les analyses pour le moment.' }, { status: 500 });
