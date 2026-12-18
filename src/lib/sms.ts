@@ -1,0 +1,59 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export type SmsStatus = 'queued' | 'sent' | 'delivered' | 'failed' | 'undelivered';
+export interface SmsProvider {
+  send(to: string, body: string, senderId: string): Promise<{ id: string }>;
+  getStatus(id: string): Promise<SmsStatus>;
+  parseWebhook(body: unknown): { id?: string; status: SmsStatus; phone?: string };
+}
+
+const mapStatus = (value: string): SmsStatus => {
+  const s = value.toLowerCase();
+  if (['delivered', 'sent', 'queued', 'failed', 'undelivered'].includes(s)) return s as SmsStatus;
+  if (['accepted', 'scheduled', 'sending'].includes(s)) return 'queued';
+  return 'failed';
+};
+export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic'): SmsProvider {
+  return {
+    async send(to, body, senderId) {
+      if (kind === 'twilio') {
+        const sid = process.env.TWILIO_ACCOUNT_SID, token = process.env.TWILIO_AUTH_TOKEN;
+        if (!sid || !token) throw new Error('Twilio credentials are not configured.');
+        const data = new URLSearchParams({ To: to, From: senderId, Body: body });
+        const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, { method: 'POST', headers: { authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' }, body: data });
+        const j = await r.json() as { sid?: string; message?: string };
+        if (!r.ok || !j.sid) throw new Error(j.message ?? 'Twilio send failed.');
+        return { id: j.sid };
+      }
+      if (kind === 'vonage') {
+        const key = process.env.VONAGE_API_KEY, secret = process.env.VONAGE_API_SECRET;
+        if (!key || !secret) throw new Error('Vonage credentials are not configured.');
+        const r = await fetch('https://rest.nexmo.com/sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ api_key: key, api_secret: secret, to: to.replace('+',''), from: senderId, text: body }) });
+        const j = await r.json() as { messages?: { 'message-id'?: string; status?: string; 'error-text'?: string }[] };
+        const msg = j.messages?.[0]; if (!r.ok || !msg?.['message-id'] || msg.status !== '0') throw new Error(msg?.['error-text'] ?? 'Vonage send failed.');
+        return { id: msg['message-id'] };
+      }
+      const url = process.env.SMS_GATEWAY_URL, key = process.env.SMS_GATEWAY_TOKEN;
+      if (!url || !key) throw new Error('Generic SMS gateway credentials are not configured.');
+      const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ to, body, from: senderId }) });
+      const j = await r.json() as { id?: string }; if (!r.ok || !j.id) throw new Error('Generic SMS gateway send failed.'); return { id: j.id };
+    },
+    async getStatus() { return 'queued'; },
+    parseWebhook(body) { const v = (body ?? {}) as Record<string, unknown>; return { id: String(v.MessageSid ?? v.message_uuid ?? v.id ?? ''), status: mapStatus(String(v.MessageStatus ?? v.status ?? 'failed')), phone: String(v.From ?? v.msisdn ?? v.phone ?? '') }; },
+  };
+}
+
+const GSM = /^[\u0000-\u007f£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà]*$/;
+export function smsSegments(text: string) {
+  const gsm7 = GSM.test(text);
+  const units = gsm7 ? [...text].reduce((n, c) => n + ("^{}\\[~]|€".includes(c) ? 2 : 1), 0) : [...text].length;
+  const single = gsm7 ? 160 : 70, multi = gsm7 ? 153 : 67;
+  return { encoding: gsm7 ? 'GSM-7' : 'Unicode', characters: [...text].length, segments: units <= single ? 1 : Math.ceil(units / multi) };
+}
+export function verifySmsWebhook(raw: string, signature: string | null, secret = process.env.SMS_WEBHOOK_SECRET) {
+  if (!secret || !signature) return false;
+  const expected = createHmac('sha256', secret).update(raw).digest('hex');
+  const a = Buffer.from(expected), b = Buffer.from(signature);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+export function isStop(body: string) { return /^\s*STOP(?:\s+SMS)?\s*$/i.test(body); }

@@ -185,3 +185,19 @@ Ne pas lancer de campagne réelle avant que la migration Phase 4 soit appliquée
 - **Phase 5 :** tableau de bord analytique approfondi (`/analytics`) et export CSV.
 - **Phase 6 :** vérificateur de risque anti-spam FR/EN avec aperçu boîte de réception et vérification DNS/SMTP (`/spam-checker`).
 - **Phase 7 :** automatisations e-mail, formulaires de capture RGPD hébergés (`/forms/[slug]`) avec code HTML intégrable, et journal d’activité (`/automations`).
+
+## SMS, provider settings and consent safeguards (December 2026)
+
+The SMS addition uses the existing Next.js/Prisma/Supabase stack and does not replace email sending. It adds SMS campaign drafts, contact-list expansion, E.164 checks, consent checks, GSM-7/Unicode segment estimates, a DB-backed send queue, status callbacks, and global suppression rows. SMS requires `Contact.phone` and all three consent fields (`consentAt`, `consentSource`, `consentTextVersion`). Existing contacts without these values are deliberately skipped; record documented consent before any send. SMS text gets a STOP SMS footer automatically. Never send to people who have not consented.
+
+### Migration and Vercel setup
+
+1. Back up the database. Deploy the new additive Prisma migration using the same `DIRECT_URL` as other migrations: `npx prisma migrate deploy`.
+2. Set `SMS_PROVIDER` (`twilio`, `vonage`, or `generic`) and its corresponding server-only credentials in Vercel: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`; `VONAGE_API_KEY`, `VONAGE_API_SECRET`; or `SMS_GATEWAY_URL`, `SMS_GATEWAY_TOKEN`. Set a random `SMS_WEBHOOK_SECRET` (32+ characters). Do not use `NEXT_PUBLIC_` variables.
+3. Register `/api/webhooks/sms` with the selected carrier. The custom gateway must provide `x-sms-signature`, HMAC-SHA256 of the exact raw request body using `SMS_WEBHOOK_SECRET`. Verify the selected carrier's signature mechanism before connecting it; carrier-specific signing is not assumed by this generic signed webhook. Do not expose the webhook secret.
+4. Vercel Cron invokes `/api/cron/sms-send` every five minutes. It is protected by `Authorization: Bearer ${CRON_SECRET}`. Sends are batched (20 per campaign per invocation); retry failures up to four attempts. Review SMS provider throughput and consent before production use.
+5. Set `phone` in E.164 format and collect consent time, source and text-version through an appropriate consent process. `/sms` lets an authenticated operator create drafts; status and delivery counts are displayed there.
+
+`/api/settings/providers` supports authenticated configuration metadata and encrypted credential storage. The existing SMTP account settings and email campaign routes remain the current email sending path. Provider credentials stored in that registry are not yet wired as dynamic transport credentials: use existing SMTP configuration for email, and the environment variables above for SMS. Never treat a provider as configured until its connection is verified. Provider prices and limits are intentionally operator-entered. SMS sender fields and quota policy helpers are groundwork; the existing SMTP worker has not been switched to a new round-robin scheduler, and DNS authentication is still validated through the current Domains workflow.
+
+Tests: `npm test -- tests/sms.test.ts tests/sender-quota.test.ts`; `npm run typecheck`; `npx prisma validate`; then test SMS only with owned/opted-in numbers and provider sandbox credentials. Do not test against purchased or scraped lists. The test suite makes no real send requests.

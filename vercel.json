@@ -1,14 +1,33 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["cdg1"],
+  "regions": [
+    "cdg1"
+  ],
   "functions": {
-    "src/app/api/jobs/**/*.ts": { "maxDuration": 60 },
-    "src/app/api/imports/**/*.ts": { "maxDuration": 60 },
-    "src/app/api/cron/domain-health/route.ts": { "maxDuration": 60 },
-    "src/app/api/cron/campaign-dispatch/route.ts": { "maxDuration": 60 },
-    "src/app/api/jobs/campaign/route.ts": { "maxDuration": 60 },
-    "src/app/api/campaigns/**/route.ts": { "maxDuration": 60 },
-    "src/app/api/**/*.ts": { "maxDuration": 30 }
+    "src/app/api/jobs/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/imports/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/cron/domain-health/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/cron/campaign-dispatch/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/jobs/campaign/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/campaigns/**/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/**/*.ts": {
+      "maxDuration": 30
+    },
+    "src/app/api/cron/sms-send/route.ts": {
+      "maxDuration": 60
+    }
   },
   "schedules": {
     "daily-cleanup": {
@@ -24,6 +43,11 @@
     "campaign-dispatch": {
       "path": "/api/cron/campaign-dispatch",
       "schedule": "*/15 * * * *",
+      "requestMethod": "GET"
+    },
+    "sms-send": {
+      "path": "/api/cron/sms-send",
+      "schedule": "*/5 * * * *",
       "requestMethod": "GET"
     }
   }

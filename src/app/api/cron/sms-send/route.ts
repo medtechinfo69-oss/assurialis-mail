@@ -1,0 +1,18 @@
+import { NextRequest,NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { createSmsProvider } from '@/lib/sms';
+export const runtime='nodejs';export const maxDuration=60;
+export async function GET(req:NextRequest){
+ const auth=req.headers.get('authorization');if(!process.env.CRON_SECRET||auth!==`Bearer ${process.env.CRON_SECRET}`)return NextResponse.json({error:'Unauthorized'},{status:401});
+ const due=await prisma.smsCampaign.findMany({where:{status:{in:['SCHEDULED','SENDING']},OR:[{scheduledAt:null},{scheduledAt:{lte:new Date()}}]},select:{id:true,senderId:true},take:10});
+ const provider=createSmsProvider();let sent=0,failed=0;
+ for(const campaign of due){await prisma.smsCampaign.updateMany({where:{id:campaign.id,status:{in:['SCHEDULED','SENDING']}},data:{status:'SENDING'}});
+  const rows=await prisma.smsMessage.findMany({where:{campaignId:campaign.id,status:'queued',attempts:{lt:4}},take:20,orderBy:{createdAt:'asc'}});
+  for(const row of rows){const lock=await prisma.smsMessage.updateMany({where:{id:row.id,status:'queued',attempts:row.attempts},data:{status:'sending',attempts:{increment:1}}});if(!lock.count)continue;
+   try{if(await prisma.suppressionEntry.findFirst({where:{channel:'sms',address:row.phone}})){await prisma.smsMessage.update({where:{id:row.id},data:{status:'undelivered',lastError:'Suppressed'}});continue;}const result=await provider.send(row.phone,row.body,campaign.senderId);await prisma.smsMessage.update({where:{id:row.id},data:{status:'sent',provider:process.env.SMS_PROVIDER??'generic',providerId:result.id,sentAt:new Date()}});await prisma.activityLog.create({data:{actor:'sms-queue',action:'sms.sent',entity:'SmsMessage',entityId:row.id,metadata:{provider:process.env.SMS_PROVIDER??'generic'}}});sent++;
+   }catch(e){const attempts=row.attempts+1;await prisma.smsMessage.update({where:{id:row.id},data:{status:attempts<4?'queued':'failed',lastError:e instanceof Error?e.message.slice(0,480):'Provider error'}});failed++;}
+  }
+  const pending=await prisma.smsMessage.count({where:{campaignId:campaign.id,status:{in:['queued','sending']}}});if(!pending)await prisma.smsCampaign.update({where:{id:campaign.id},data:{status:'COMPLETED'}});
+ }
+ return NextResponse.json({campaigns:due.length,sent,failed});
+}

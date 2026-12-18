@@ -1,0 +1,17 @@
+ALTER TABLE "contacts" ADD COLUMN IF NOT EXISTS "phone" VARCHAR(20);
+ALTER TABLE "contacts" ADD COLUMN IF NOT EXISTS "consentTextVersion" VARCHAR(120);
+CREATE UNIQUE INDEX IF NOT EXISTS "contacts_phone_key" ON "contacts"("phone");
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "hourlyLimit" INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "warmupEnabled" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "warmupStartedAt" TIMESTAMP(3);
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "errorStreak" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "pausedAt" TIMESTAMP(3);
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "sentCount" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "bouncedCount" INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE "sms_campaigns" ("id" TEXT PRIMARY KEY,"name" VARCHAR(160) NOT NULL,"message" VARCHAR(2000) NOT NULL,"senderId" VARCHAR(11) NOT NULL,"listId" TEXT NOT NULL,"status" VARCHAR(20) NOT NULL DEFAULT 'DRAFT',"scheduledAt" TIMESTAMP(3),"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,"updatedAt" TIMESTAMP(3) NOT NULL);
+CREATE INDEX "sms_campaigns_status_scheduledAt_idx" ON "sms_campaigns"("status","scheduledAt");
+CREATE TABLE "sms_messages" ("id" TEXT PRIMARY KEY,"campaignId" TEXT NOT NULL REFERENCES "sms_campaigns"("id") ON DELETE CASCADE,"contactId" TEXT NOT NULL,"phone" VARCHAR(20) NOT NULL,"body" VARCHAR(2000) NOT NULL,"status" VARCHAR(20) NOT NULL DEFAULT 'queued',"provider" VARCHAR(40),"providerId" VARCHAR(255),"attempts" INTEGER NOT NULL DEFAULT 0,"lastError" VARCHAR(500),"sentAt" TIMESTAMP(3),"deliveredAt" TIMESTAMP(3),"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,"updatedAt" TIMESTAMP(3) NOT NULL);
+CREATE UNIQUE INDEX "sms_messages_campaignId_contactId_key" ON "sms_messages"("campaignId","contactId");
+CREATE INDEX "sms_messages_status_createdAt_idx" ON "sms_messages"("status","createdAt");
+CREATE TABLE "suppression_list" ("id" TEXT PRIMARY KEY,"channel" VARCHAR(10) NOT NULL,"address" VARCHAR(320) NOT NULL,"reason" VARCHAR(40) NOT NULL,"source" VARCHAR(80) NOT NULL,"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE("channel","address"));
+CREATE TABLE "providers" ("id" TEXT PRIMARY KEY,"channel" VARCHAR(10) NOT NULL,"provider" VARCHAR(40) NOT NULL,"tier" VARCHAR(12) NOT NULL DEFAULT 'paid',"dailyLimit" INTEGER,"monthlyLimit" INTEGER,"costPerMessage" DECIMAL(12,6),"status" VARCHAR(20) NOT NULL DEFAULT 'not_configured',"encryptedCredentials" TEXT,"isDefault" BOOLEAN NOT NULL DEFAULT false,"isFallback" BOOLEAN NOT NULL DEFAULT false,"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,"updatedAt" TIMESTAMP(3) NOT NULL,UNIQUE("channel","provider"));
