@@ -3,10 +3,11 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
-import { campaignAudienceSchema, campaignAudienceWhere, snapshotCampaignAudience } from '@/lib/campaign-audience';
+import { campaignAudienceSchema, campaignAudienceWhere, campaignAudienceSourceWhere, snapshotCampaignAudience } from '@/lib/campaign-audience';
 import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignReadiness } from '@/lib/campaign-readiness';
 import { campaignQueueConfigured, dispatchPendingCampaignJobs } from '@/lib/campaign-queue';
+import { hasSenderAccount } from '@/lib/senders/select';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -40,7 +41,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const sender = campaign.senderId
     ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })
     : null;
-  const readiness = campaignReadiness(sender);
+  const [accountReady, providerSetting] = await Promise.all([
+    sender ? hasSenderAccount(sender.domain.domain) : Promise.resolve(false),
+    prisma.messagingProvider.findFirst({ where: { channel: 'EMAIL', isDefault: true }, select: { provider: true, configured: true } }),
+  ]);
+  const mailProvider = providerSetting?.configured ? providerSetting.provider : process.env.MAIL_PROVIDER || 'ses';
+  const readiness = campaignReadiness(sender, accountReady, mailProvider);
   if (!readiness.ready) {
     return NextResponse.json({
       error: 'L’envoi est verrouillé tant que la configuration SMTP, la file signée et l’identité vérifiée ne sont pas prêtes.',
@@ -60,6 +66,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   try {
     const audienceSnapshot = await snapshotCampaignAudience(audience.data);
+    const sourceWhere = await campaignAudienceSourceWhere(audienceSnapshot);
+    const missingConsent = await prisma.contact.findMany({ where: { AND: [sourceWhere, { status: 'ACTIVE', isRoleAddress: false, mxStatus: { not: 'INVALID' }, OR: [{ consentSource: null }, { consentSource: '' }, { consentAt: null }, { consentRecords: { none: { noticeAcknowledged: true, partnerOptIn: true } } }] }] }, select: { id: true, email: true }, take: 101 });
+    if (missingConsent.length) return NextResponse.json({ error: `${missingConsent.length > 100 ? 'Plus de 100' : missingConsent.length} destinataire(s) sans preuve de consentement explicite. Campagne bloquée.`, missingConsent: missingConsent.slice(0, 100) }, { status: 422 });
     const where = await campaignAudienceWhere(audienceSnapshot);
     const eligibleCount = await prisma.contact.count({ where });
     if (!eligibleCount) return NextResponse.json({ error: 'Aucun contact éligible dans cette audience. Vérifiez le consentement, les suppressions et les filtres.' }, { status: 422 });

@@ -7,6 +7,7 @@ import { errorResponse, requireUser, unauthorized } from '@/lib/api';
 
 const updateSchema = z.object({
   email: z.string().trim().email().max(320).optional(),
+  phoneNumber: z.string().regex(/^\+[1-9]\d{7,14}$/).nullable().optional(),
   nom: z.string().trim().max(120).optional(),
   prenom: z.string().trim().max(120).optional(),
   status: z.enum(['ACTIVE', 'UNSUBSCRIBED', 'BOUNCED', 'COMPLAINED']).optional(),
@@ -38,6 +39,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       data.email = email;
       data.isRoleAddress = isRoleAddress(email);
     }
+    if (body.phoneNumber !== undefined) data.phoneNumber = body.phoneNumber?.trim() || null;
     if (body.nom !== undefined) data.nom = body.nom;
     if (body.prenom !== undefined) data.prenom = body.prenom;
     if (body.status !== undefined) data.status = body.status;

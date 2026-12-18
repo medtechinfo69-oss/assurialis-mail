@@ -142,9 +142,9 @@ export async function refreshSendingDomain(domain: SendingDomain, ensureSes = fa
   return results;
 }
 
-export function isDomainVerifiedForCurrentProvider(domain: Pick<SendingDomain, 'status' | 'lastDnsResults'>) {
+export function isDomainVerifiedForCurrentProvider(domain: Pick<SendingDomain, 'status' | 'lastDnsResults'>, providerOverride?: string) {
   if (domain.status !== 'VERIFIED') return false;
-  const provider = getMailProvider();
+  const provider = providerOverride ?? getMailProvider();
   if (!domain.lastDnsResults || typeof domain.lastDnsResults !== 'object' || Array.isArray(domain.lastDnsResults)) return false;
   const result = domain.lastDnsResults as Record<string, Prisma.JsonValue>;
   return result.provider === provider && result.ready === true;

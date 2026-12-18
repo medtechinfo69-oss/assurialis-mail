@@ -11,7 +11,7 @@ export function sha256Hex(value: string) {
 }
 
 /** Stable, purpose-separated opaque tokens; only their SHA-256 hashes are persisted. */
-export function deriveCampaignToken(purpose: 'unsubscribe' | 'tracking', deliveryId: string) {
+export function deriveCampaignToken(purpose: 'unsubscribe' | 'tracking' | 'consent', deliveryId: string) {
   return createHmac('sha256', campaignSecret()).update(`assurialis:campaign:${purpose}:${deliveryId}`).digest('base64url');
 }
 

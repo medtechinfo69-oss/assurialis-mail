@@ -170,6 +170,7 @@ export async function processImportChunk(jobId: string, chunkIndex: number) {
       ? await tx.contact.createManyAndReturn({
           data: newCandidates.map((candidate) => ({
             email: candidate.email,
+            phoneNumber: candidate.row.phoneNumber ?? null,
             nom: candidate.row.nom,
             prenom: candidate.row.prenom,
             status: 'ACTIVE',

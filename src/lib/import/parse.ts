@@ -5,6 +5,7 @@ export interface ColumnMap {
   email: number;
   nom: number;
   prenom: number;
+  phoneNumber?: number | null;
   hasHeader: boolean;
 }
 
@@ -13,6 +14,7 @@ export interface ImportRow {
   email: string;
   nom: string;
   prenom: string;
+  phoneNumber?: string | null;
 }
 
 export function parseSpreadsheetRows(bytes: Uint8Array | ArrayBuffer, filename: string): unknown[][] {
@@ -48,6 +50,7 @@ const HEADER_ALIASES = {
   email: ['email', 'courriel', 'e-mail', 'mail', 'adresseemail', 'adressemail'],
   nom: ['nom', 'lastname', 'familyname', 'surname', 'nomdefamille'],
   prenom: ['prenom', 'firstname', 'givenname', 'first'],
+  phoneNumber: ['telephone', 'phone', 'phonenumber', 'mobile', 'tel', 'numeroportable'],
 };
 
 export function autoDetectColumnMap(headers: unknown[]): Partial<ColumnMap> {
@@ -56,10 +59,12 @@ export function autoDetectColumnMap(headers: unknown[]): Partial<ColumnMap> {
   const email = find('email');
   const nom = find('nom');
   const prenom = find('prenom');
+  const phoneNumber = find('phoneNumber');
   return {
     ...(email >= 0 ? { email } : {}),
     ...(nom >= 0 ? { nom } : {}),
     ...(prenom >= 0 ? { prenom } : {}),
+    ...(phoneNumber >= 0 ? { phoneNumber } : {}),
     hasHeader: true,
   };
 }
@@ -77,7 +82,9 @@ export function mapSpreadsheetRows(rows: unknown[][], mapping: ColumnMap): Impor
     const email = cellString(row[mapping.email]);
     const nom = cellString(row[mapping.nom]);
     const prenom = cellString(row[mapping.prenom]);
-    results.push({ rowNumber: index + 1, email, nom, prenom });
+    const rawPhone = mapping.phoneNumber == null ? '' : cellString(row[mapping.phoneNumber]);
+    const phoneNumber = /^\+[1-9]\d{7,14}$/.test(rawPhone) ? rawPhone : null;
+    results.push({ rowNumber: index + 1, email, nom, prenom, phoneNumber });
   }
   return results;
 }

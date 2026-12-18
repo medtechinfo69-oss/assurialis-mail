@@ -12,6 +12,7 @@ const statusOptions = [
 export function ContactDialog({ contact, lists, onClose, onSaved }: { contact?: ContactView | null; lists: ContactListView[]; onClose: () => void; onSaved: () => void }) {
   const [saving, setSaving] = useState(false);
   const [email, setEmail] = useState(contact?.email ?? '');
+  const [phoneNumber, setPhoneNumber] = useState(contact?.phoneNumber ?? '');
   const [prenom, setPrenom] = useState(contact?.prenom ?? '');
   const [nom, setNom] = useState(contact?.nom ?? '');
   const [status, setStatus] = useState<ContactView['status']>(contact?.status ?? 'ACTIVE');
@@ -31,6 +32,7 @@ export function ContactDialog({ contact, lists, onClose, onSaved }: { contact?: 
     setSaving(true);
     const payload = {
       email,
+      phoneNumber: phoneNumber || null,
       prenom,
       nom,
       status,
@@ -58,6 +60,7 @@ export function ContactDialog({ contact, lists, onClose, onSaved }: { contact?: 
       <form onSubmit={submit} className="contact-form">
         <div className="form-grid">
           <div className="form-field form-span-2"><label htmlFor="contact-email">Adresse e-mail <span className="required-star">*</span></label><input id="contact-email" type="email" autoComplete="email" placeholder="prenom.nom@exemple.fr" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
+          <div className="form-field form-span-2"><label htmlFor="contact-phone">Téléphone (E.164)</label><input id="contact-phone" type="tel" autoComplete="tel" placeholder="+33612345678" pattern="\\+[1-9][0-9]{7,14}" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} /></div>
           <div className="form-field"><label htmlFor="contact-first">Prénom</label><input id="contact-first" placeholder="Prénom" value={prenom} onChange={(event) => setPrenom(event.target.value)} /></div>
           <div className="form-field"><label htmlFor="contact-last">Nom</label><input id="contact-last" placeholder="Nom" value={nom} onChange={(event) => setNom(event.target.value)} /></div>
           <div className="form-field"><label htmlFor="contact-status">Statut</label><select id="contact-status" value={status} onChange={(event) => setStatus(event.target.value as ContactView['status'])}>{statusOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div>

@@ -26,7 +26,7 @@ export function ImportWizard() {
   const [step, setStep] = useState<Step>('choose');
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<unknown[][]>([]);
-  const [mapping, setMapping] = useState<ColumnMap>({ email: 2, nom: 0, prenom: 1, hasHeader: true });
+  const [mapping, setMapping] = useState<ColumnMap>({ email: 2, nom: 0, prenom: 1, phoneNumber: null, hasHeader: true });
   const [consentSource, setConsentSource] = useState('');
   const [consentAt, setConsentAt] = useState('');
   const [tagText, setTagText] = useState('');
@@ -76,7 +76,7 @@ export function ImportWizard() {
       const auto = autoDetectColumnMap(parsedRows[0] ?? []);
       setFile(candidate);
       setRows(parsedRows);
-      setMapping({ email: auto.email ?? 2, nom: auto.nom ?? 0, prenom: auto.prenom ?? 1, hasHeader: auto.hasHeader ?? true });
+      setMapping({ email: auto.email ?? 2, nom: auto.nom ?? 0, prenom: auto.prenom ?? 1, phoneNumber: auto.phoneNumber ?? null, hasHeader: auto.hasHeader ?? true });
       setStep('mapping');
     } catch (error) {
       setParseError(error instanceof Error ? error.message : 'Impossible de lire le fichier.');
@@ -95,7 +95,7 @@ export function ImportWizard() {
 
   async function startImport() {
     if (!file) return;
-    if (mapping.email === mapping.nom || mapping.email === mapping.prenom || mapping.nom === mapping.prenom) {
+    if (mapping.email === mapping.nom || mapping.email === mapping.prenom || mapping.nom === mapping.prenom || (mapping.phoneNumber != null && [mapping.email, mapping.nom, mapping.prenom].includes(mapping.phoneNumber))) {
       toast.error('Chaque champ doit pointer vers une colonne différente.'); return;
     }
     if (!consentSource.trim() || !consentAt) {
@@ -159,7 +159,7 @@ export function ImportWizard() {
           <div className="dropzone-icon"><FileUp size={24} /></div><strong>Glissez votre fichier ici</strong><span>ou <em>parcourez votre ordinateur</em></span><small>CSV ou Excel (.xlsx) · 50 Mo maximum · UTF-8 recommandé</small>
         </div>
         {parseError && <div className="inline-error"><AlertCircle size={16} />{parseError}</div>}
-        <div className="import-callout"><div className="callout-icon"><Info size={16} /></div><div><strong>Un format simple, sans surprise</strong><p>Votre fichier doit contenir une ligne par personne et trois informations : nom, prénom et adresse e-mail. Vous pourrez associer les colonnes à l’étape suivante.</p><a href="/exemple-import.csv" download><Download size={14} /> Télécharger le modèle CSV</a></div></div>
+        <div className="import-callout"><div className="callout-icon"><Info size={16} /></div><div><strong>Un format simple, sans surprise</strong><p>Votre fichier doit contenir une ligne par personne avec une adresse e-mail; nom, prénom et téléphone E.164 sont facultatifs. Vous pourrez associer les colonnes à l’étape suivante.</p><a href="/exemple-import.csv" download><Download size={14} /> Télécharger le modèle CSV</a></div></div>
         <div className="privacy-inline"><LockKeyhole size={15} /><span>Chiffrement AES-256-GCM avant téléversement · stockage temporaire supprimé après traitement.</span></div>
       </>}
 
@@ -171,6 +171,7 @@ export function ImportWizard() {
           <MappingSelect label="Adresse e-mail" value={mapping.email} headers={headers} onChange={(value) => setMapping({ ...mapping, email: value })} required />
           <MappingSelect label="Nom" value={mapping.nom} headers={headers} onChange={(value) => setMapping({ ...mapping, nom: value })} />
           <MappingSelect label="Prénom" value={mapping.prenom} headers={headers} onChange={(value) => setMapping({ ...mapping, prenom: value })} />
+          <PhoneMappingSelect headers={headers} value={mapping.phoneNumber ?? null} onChange={(value) => setMapping({ ...mapping, phoneNumber: value })} />
         </div>
         <div className="preview-table-heading"><div><strong>Aperçu du fichier</strong><span>20 premières lignes · {estimatedRows.toLocaleString('fr-FR')} au total</span></div><span className="preview-limit"><CheckCircle2 size={14} /> Colonnes sélectionnées</span></div>
         <div className="preview-table-wrap"><table className="preview-table"><thead><tr>{headers.map((header, index) => <th key={`${header}-${index}`}><span>{header}</span>{index === mapping.email && <em>E-mail</em>}{index === mapping.nom && <em>Nom</em>}{index === mapping.prenom && <em>Prénom</em>}</th>)}</tr></thead><tbody>{previewRows.map((row, rowIndex) => <tr key={rowIndex}>{headers.map((_, index) => <td key={index}>{String(row?.[index] ?? '') || <span className="empty-value">—</span>}</td>)}</tr>)}</tbody></table></div>
@@ -189,5 +190,8 @@ export function ImportWizard() {
 
 function MappingSelect({ label, value, headers, onChange, required = false }: { label: string; value: number; headers: string[]; onChange: (value: number) => void; required?: boolean }) {
   return <div className="form-field"><label>{label}{required && <span className="required-star">*</span>}</label><div className="mapping-select-wrap"><select value={value} onChange={(event) => onChange(Number(event.target.value))}>{headers.map((header, index) => <option key={`${index}-${header}`} value={index}>{header}</option>)}</select><ChevronDown size={15} /></div></div>;
+}
+function PhoneMappingSelect({ headers, value, onChange }: { headers: string[]; value: number | null; onChange: (value: number | null) => void }) {
+  return <div className="form-field"><label>Téléphone (facultatif, E.164)</label><div className="mapping-select-wrap"><select value={value ?? ''} onChange={event => onChange(event.target.value === '' ? null : Number(event.target.value))}><option value="">Ne pas importer</option>{headers.map((header, index) => <option key={`${index}-${header}`} value={index}>{header}</option>)}</select><ChevronDown size={15} /></div></div>;
 }
 function Result({ label, value, tint }: { label: string; value: number; tint: string }) { return <div className={`import-result result-${tint}`}><span>{value.toLocaleString('fr-FR')}</span><small>{label}</small></div>; }

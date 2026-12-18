@@ -15,6 +15,7 @@ const schema = z.object({
     email: z.number().int().min(0).max(199),
     nom: z.number().int().min(0).max(199),
     prenom: z.number().int().min(0).max(199),
+    phoneNumber: z.number().int().min(0).max(199).nullable().optional(),
     hasHeader: z.boolean(),
   }),
   consentSource: z.string().trim().min(1).max(160),
