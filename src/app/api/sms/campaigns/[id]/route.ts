@@ -16,7 +16,7 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
     if (!campaign) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
 
     const processing = await prisma.smsMessage.count({ where: { campaignId: id, status: 'PROCESSING' } });
-    if (campaign.status === 'SENDING' || processing > 0) {
+    if (processing > 0) {
       return NextResponse.json({ error: 'Impossible de supprimer une campagne en cours d’envoi. Réessayez lorsqu’elle est terminée.' }, { status: 409 });
     }
 

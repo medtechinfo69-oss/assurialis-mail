@@ -101,6 +101,7 @@ export async function POST(request: NextRequest) {
     // Send the first batch before returning; the scheduled worker handles the remaining queue.
     let sentImmediately = 0;
     let immediateFailures = 0;
+    const immediateErrors: string[] = [];
     {
       const configured = await getConfiguredSmsProvider();
       const provider = createSmsProvider(configured.kind, configured.credentials);
@@ -138,6 +139,7 @@ export async function POST(request: NextRequest) {
             data: { status: 'QUEUED', lastError: error instanceof Error ? error.message.slice(0, 480) : 'Provider error' },
           });
           immediateFailures += 1;
+          immediateErrors.push(error instanceof Error ? error.message.slice(0, 300) : 'Twilio send failed.');
         }
       }
     }
@@ -151,6 +153,7 @@ export async function POST(request: NextRequest) {
       sentImmediately,
       pending: Math.max(0, rows.length - sentImmediately),
       immediateFailures,
+      immediateErrors,
       skippedWithoutPhone: missingPhone,
       suppressed: suppressed.size,
       estimate: { ...smsSegments(`${parsed.data.message}\nSTOP SMS`), recipients: rows.length },

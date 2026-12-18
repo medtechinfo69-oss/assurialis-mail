@@ -19,6 +19,7 @@ type CampaignResponse = {
   sentImmediately?: number;
   pending?: number;
   immediateFailures?: number;
+  immediateErrors?: string[];
   consentMissing?: string[];
   skippedWithoutPhone?: number;
 };
@@ -92,7 +93,8 @@ export default function SmsPage() {
       const result = await response.json() as CampaignResponse & { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Impossible de créer la campagne.');
       setData((previous) => [result.campaign, ...previous]);
-      setError(`${result.sentImmediately ?? 0} SMS envoyé(s) immédiatement${result.immediateFailures ? `, ${result.immediateFailures} échec(s) à vérifier` : ''}.${result.pending ? ` ${result.pending} reste(nt) en file pour le traitement suivant.` : ''}${result.skippedWithoutPhone ? ` ${result.skippedWithoutPhone} contact(s) ignoré(s) sans numéro valide.` : ''}`);
+      const providerError = result.immediateErrors?.[0];
+      setError(`${result.sentImmediately ?? 0} SMS envoyé(s) immédiatement${result.immediateFailures ? `, ${result.immediateFailures} échec(s) à vérifier` : ''}.${providerError ? ` Erreur Twilio : ${providerError}` : ''}${result.pending ? ` ${result.pending} reste(nt) en file pour le traitement suivant.` : ''}${result.skippedWithoutPhone ? ` ${result.skippedWithoutPhone} contact(s) ignoré(s) sans numéro valide.` : ''}`);
       setSelectedContactIds([]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Impossible de créer la campagne.');
