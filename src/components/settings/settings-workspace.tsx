@@ -414,6 +414,11 @@ export function SettingsWorkspace() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingEnv, setTestingEnv] = useState(false);
   const [testTo, setTestTo] = useState('');
+  const [twilioSid, setTwilioSid] = useState('');
+  const [twilioToken, setTwilioToken] = useState('');
+  const [twilioConfigured, setTwilioConfigured] = useState(false);
+  const [savingTwilio, setSavingTwilio] = useState(false);
+  const [twilioMessage, setTwilioMessage] = useState('');
 
   // Quick Send state
   const [quickAccount, setQuickAccount] = useState('env');
@@ -451,11 +456,14 @@ export function SettingsWorkspace() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [smtpRes, accountRes] = await Promise.all([
+      const [smtpRes, accountRes, providersRes] = await Promise.all([
         fetch('/api/settings/smtp', { cache: 'no-store' }),
         fetch('/api/settings/account', { cache: 'no-store' }),
+        fetch('/api/settings/providers', { cache: 'no-store' }),
       ]);
       const payload = (await smtpRes.json().catch(() => ({}))) as SettingsResponse;
+      const providerPayload = (await providersRes.json().catch(() => ({}))) as { providers?: { channel: string; provider: string; configured: boolean; isDefault: boolean }[] };
+      setTwilioConfigured(Boolean(providerPayload.providers?.some((item) => item.channel === 'sms' && item.provider === 'twilio' && item.configured && item.isDefault)));
       setData(payload);
       if (payload.envStatus?.fromEmail && !testTo) {
         setTestTo(payload.envStatus.fromEmail);
@@ -900,6 +908,29 @@ export function SettingsWorkspace() {
     }
   }
 
+  async function saveTwilioSms(event: FormEvent) {
+    event.preventDefault();
+    setSavingTwilio(true);
+    setTwilioMessage('');
+    try {
+      const response = await fetch('/api/settings/providers', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ channel: 'sms', provider: 'twilio', isDefault: true, credentials: JSON.stringify({ accountSid: twilioSid.trim(), authToken: twilioToken }) }),
+      });
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? 'Impossible d’enregistrer les identifiants Twilio.');
+      setTwilioSid('');
+      setTwilioToken('');
+      setTwilioConfigured(true);
+      setTwilioMessage('Identifiants Twilio enregistrés de façon chiffrée. Vous pouvez les utiliser pour envoyer des SMS depuis Campagnes SMS.');
+    } catch (error) {
+      setTwilioMessage(error instanceof Error ? error.message : 'Échec de l’enregistrement Twilio.');
+    } finally {
+      setSavingTwilio(false);
+    }
+  }
+
   async function sendQuickMail(event: FormEvent) {
     event.preventDefault();
     setQuickSending(true);
@@ -983,6 +1014,34 @@ export function SettingsWorkspace() {
           </button>
         </div>
       </div>
+
+      <form className="card-surface settings-card" onSubmit={saveTwilioSms}>
+        <div className="settings-card-head">
+          <div>
+            <span className="eyebrow text-teal">TWILIO · SMS</span>
+            <h2>Identifiants d’envoi SMS {twilioConfigured ? '· configurés' : ''}</h2>
+            <p>Ajoutez votre Account SID et Auth Token Twilio. Ils sont chiffrés à l’enregistrement et réutilisés par Campagnes SMS.</p>
+          </div>
+          <Send size={20} />
+        </div>
+        <div className="settings-form-grid">
+          <div className="form-field">
+            <label htmlFor="settings-twilio-sid">Account SID</label>
+            <input id="settings-twilio-sid" autoComplete="off" required value={twilioSid} onChange={(event) => setTwilioSid(event.target.value)} placeholder="AC…" />
+          </div>
+          <div className="form-field">
+            <label htmlFor="settings-twilio-token">Auth Token</label>
+            <input id="settings-twilio-token" type="password" autoComplete="new-password" required value={twilioToken} onChange={(event) => setTwilioToken(event.target.value)} placeholder={twilioConfigured ? 'Saisir uniquement pour remplacer le token' : 'Votre token Twilio'} />
+          </div>
+        </div>
+        <div className="settings-card-actions">
+          <button type="submit" className="button-primary" disabled={savingTwilio || !twilioSid.trim() || !twilioToken}>
+            {savingTwilio ? <LoaderCircle size={15} className="campaign-spin" /> : <Lock size={15} />}
+            {savingTwilio ? 'Enregistrement…' : twilioConfigured ? 'Mettre à jour Twilio' : 'Enregistrer Twilio'}
+          </button>
+          {twilioMessage && <span role="status" className="settings-inline-message">{twilioMessage}</span>}
+        </div>
+      </form>
 
       {/* Live Capacity KPI Strip */}
       <div className="settings-kpi-strip">
