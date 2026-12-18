@@ -30,6 +30,8 @@ export function ContactDialog({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [email, setEmail] = useState(contact?.email ?? '');
+  const [phone, setPhone] = useState(contact?.phone ?? '');
+  const [consentTextVersion, setConsentTextVersion] = useState(contact?.consentTextVersion ?? '');
   const [prenom, setPrenom] = useState(contact?.prenom ?? '');
   const [nom, setNom] = useState(contact?.nom ?? '');
   const [status, setStatus] = useState<ContactView['status']>(contact?.status ?? 'ACTIVE');
@@ -68,6 +70,8 @@ export function ContactDialog({
     try {
       const payload = {
         email: cleanEmail,
+        phone: phone.trim() || null,
+        consentTextVersion: consentTextVersion.trim() || null,
         prenom: prenom.trim(),
         nom: nom.trim(),
         status,
@@ -146,6 +150,11 @@ export function ContactDialog({
               <input id="contact-last" placeholder="Dupont" value={nom} onChange={(event) => setNom(event.target.value)} />
             </div>
 
+            <div className="form-field form-span-2">
+              <label htmlFor="contact-phone">Téléphone mobile <span className="field-hint">(format international, ex. +216…)</span></label>
+              <input id="contact-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="+21612345678" value={phone} onChange={(event) => setPhone(event.target.value)} />
+            </div>
+
             <div className="form-field">
               <label htmlFor="contact-status">Statut</label>
               <select id="contact-status" value={status} onChange={(event) => setStatus(event.target.value as ContactView['status'])}>
@@ -175,6 +184,11 @@ export function ContactDialog({
               ) : (
                 <p className="field-empty-hint">Aucune liste créée pour l’instant.</p>
               )}
+            </div>
+
+            <div className="form-field form-span-2">
+              <label htmlFor="contact-sms-consent-version">Version du texte de consentement SMS <span className="field-hint">(nécessaire pour inclure ce contact dans une campagne SMS)</span></label>
+              <input id="contact-sms-consent-version" maxLength={120} placeholder="Ex. sms-opt-in-v1" value={consentTextVersion} onChange={(event) => setConsentTextVersion(event.target.value)} />
             </div>
 
             <div className="form-field">
@@ -209,7 +223,7 @@ export function ContactDialog({
 
           <div className="form-privacy-note">
             <span className="privacy-dot" />
-            <span>Les contacts actifs avec source et date de consentement sont inclus automatiquement dans vos campagnes.</span>
+            <span>Un téléphone E.164 et la version du consentement SMS sont requis avant d’inclure un contact dans une campagne SMS.</span>
           </div>
 
           <div className="modal-actions">

@@ -28,17 +28,17 @@ export async function GET(request: NextRequest) {
   if (listId) where.lists = { some: { listId } };
   const contacts = await prisma.contact.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100000, include: { tags: { include: { tag: true } } } });
   const matrix: unknown[][] = [
-    ['email', 'prenom', 'nom', 'statut', 'consentement_source', 'consentement_date', 'score_engagement', 'adresse_de_role', 'tags'],
+    ['email', 'prenom', 'nom', 'telephone_e164', 'statut', 'consentement_source', 'consentement_date', 'version_consentement_sms', 'score_engagement', 'adresse_de_role', 'tags'],
     ...contacts.map((contact) => [
-      contact.email, contact.prenom, contact.nom, contact.status,
-      contact.consentSource ?? '', contact.consentAt?.toISOString() ?? '', contact.engagementScore,
+      contact.email, contact.prenom, contact.nom, contact.phone ?? '', contact.status,
+      contact.consentSource ?? '', contact.consentAt?.toISOString() ?? '', contact.consentTextVersion ?? '', contact.engagementScore,
       contact.isRoleAddress ? 'oui' : 'non', contact.tags.map(({ tag: item }) => item.name).join('|'),
     ]),
   ];
   const date = new Date().toISOString().slice(0, 10);
   if (format === 'xlsx') {
     const worksheet = XLSX.utils.aoa_to_sheet(matrix);
-    worksheet['!cols'] = [{ wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 18 }, { wch: 24 }, { wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 32 }];
+    worksheet['!cols'] = [{ wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 22 }, { wch: 18 }, { wch: 24 }, { wch: 24 }, { wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 32 }];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Contacts');
     const file = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;

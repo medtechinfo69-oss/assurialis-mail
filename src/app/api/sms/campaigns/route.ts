@@ -3,32 +3,111 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { smsSegments } from '@/lib/sms';
+
 export const dynamic = 'force-dynamic';
+
 export async function GET() {
- const user=await requireUser(); if(!user)return unauthorized();
- const campaigns=await prisma.smsCampaign.findMany({orderBy:{createdAt:'desc'},include:{_count:{select:{messages:true}},messages:{select:{status:true}}}}).catch(()=>[]);
- return NextResponse.json({campaigns:campaigns.map(c=>({...c,stats:c.messages.reduce<Record<string,number>>((a,m)=>{const key=m.status.toLowerCase();return {...a,[key]:(a[key]??0)+1};},{}),messages:undefined}))});
-}
-export async function POST(req:NextRequest) {
- const user=await requireUser(); if(!user)return unauthorized();
- const parsed=z.object({name:z.string().trim().min(1).max(160),message:z.string().trim().min(1).max(2000),senderId:z.string().regex(/^(?:\+[1-9]\d{7,14}|[A-Za-z0-9]{1,11})$/),listId:z.string().min(1),scheduledAt:z.string().datetime().optional()}).safeParse(await req.json().catch(()=>null));
- if(!parsed.success)return NextResponse.json({error:'Nom, texte, sender ID ou liste invalide.'},{status:422});
- try {
-  const members=await prisma.contactListMember.findMany({where:{listId:parsed.data.listId},include:{contact:true}});
-  const skipped:string[]=[]; const prepared:{contactId:string;phone:string;body:string}[]=[];
-  for(const {contact} of members){
-   if(!contact.consentAt||!contact.consentSource||!contact.consentTextVersion){skipped.push(`${contact.prenom} ${contact.nom} <${contact.email}>`.trim());continue;}
-   const number=contact.phone?.trim()??'';
-   if(!/^\+[1-9]\d{7,14}$/.test(number))continue;
-   const suppressed=await prisma.suppressionEntry.findFirst({where:{channel:'SMS',address:number}}); if(suppressed)continue;
-   const body=`${parsed.data.message.replaceAll('{prenom}',contact.prenom||'')}${/STOP SMS/i.test(parsed.data.message)?'':'\nSTOP SMS'}`;
-   prepared.push({contactId:contact.id,phone:number,body});
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  try {
+    const campaigns = await prisma.smsCampaign.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: { _count: { select: { messages: true } }, messages: { select: { status: true } } },
+    });
+    return NextResponse.json({ campaigns: campaigns.map((campaign) => ({
+      ...campaign,
+      stats: campaign.messages.reduce<Record<string, number>>((stats, message) => {
+        const key = message.status.toLowerCase();
+        stats[key] = (stats[key] ?? 0) + 1;
+        return stats;
+      }, {}),
+      messages: undefined,
+    })) });
+  } catch {
+    return NextResponse.json({ error: 'Impossible de charger les campagnes SMS.' }, { status: 500 });
   }
-  if(skipped.length)return NextResponse.json({error:'Consentement incomplet : la campagne est bloquée. Ajoutez date, source et version du texte de consentement pour chaque contact.',consentMissing:skipped},{status:422});
-  const campaign=await prisma.smsCampaign.create({data:{...parsed.data,scheduledAt:parsed.data.scheduledAt?new Date(parsed.data.scheduledAt):null,status:'SCHEDULED',totalCount:prepared.length}});
-  const batch=prepared.map(row=>({...row,campaignId:campaign.id,provider:process.env.SMS_PROVIDER??'generic'}));
-  if(batch.length)await prisma.smsMessage.createMany({data:batch,skipDuplicates:true});
-  await prisma.activityLog.create({data:{actor:user.email,action:'sms.campaign.created',entity:'SmsCampaign',entityId:campaign.id,metadata:{queued:batch.length}}});
-  return NextResponse.json({campaign,queued:batch.length,estimate:{...smsSegments(parsed.data.message+'\nSTOP SMS'),recipients:batch.length}},{status:201});
- } catch { return NextResponse.json({error:'Impossible de créer la campagne SMS. Vérifiez les migrations.'},{status:500}); }
+}
+
+const campaignInput = z.object({
+  name: z.string().trim().min(1).max(160),
+  message: z.string().trim().min(1).max(1900),
+  senderId: z.string().trim().regex(/^(?:\+[1-9]\d{7,14}|[A-Za-z0-9]{1,11})$/),
+  listId: z.string().min(1).optional(),
+  contactIds: z.array(z.string().min(1)).max(1000).optional(),
+  scheduledAt: z.string().datetime().optional(),
+}).refine((data) => Boolean(data.listId) !== Boolean(data.contactIds?.length), {
+  message: 'Choisissez une liste ou des contacts, pas les deux.',
+});
+
+export async function POST(request: NextRequest) {
+  const user = await requireUser();
+  if (!user) return unauthorized();
+  const parsed = campaignInput.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'Nom, texte, sender ID ou audience invalide.' }, { status: 422 });
+
+  try {
+    const contacts = parsed.data.listId
+      ? (await prisma.contactListMember.findMany({ where: { listId: parsed.data.listId }, include: { contact: true } })).map(({ contact }) => contact)
+      : await prisma.contact.findMany({ where: { id: { in: parsed.data.contactIds ?? [] } } });
+    if (parsed.data.contactIds && contacts.length !== new Set(parsed.data.contactIds).size) {
+      return NextResponse.json({ error: 'Un ou plusieurs contacts sélectionnés sont introuvables.' }, { status: 422 });
+    }
+    if (!contacts.length) return NextResponse.json({ error: 'Cette audience ne contient aucun contact.' }, { status: 422 });
+
+    const missingConsent: string[] = [];
+    const withPhone: Array<{ contactId: string; phone: string; firstName: string }> = [];
+    let missingPhone = 0;
+    for (const contact of contacts) {
+      if (!contact.consentAt || !contact.consentSource || !contact.consentTextVersion) {
+        missingConsent.push(`${contact.prenom} ${contact.nom} <${contact.email}>`.trim());
+        continue;
+      }
+      const phone = contact.phone?.trim() ?? '';
+      if (!/^\+[1-9]\d{7,14}$/.test(phone)) { missingPhone += 1; continue; }
+      withPhone.push({ contactId: contact.id, phone, firstName: contact.prenom });
+    }
+    if (missingConsent.length) return NextResponse.json({
+      error: 'Consentement SMS incomplet : ajoutez la source, la date et la version du texte pour chaque contact. La campagne est bloquée.',
+      consentMissing: missingConsent,
+    }, { status: 422 });
+
+    const suppressedRows = withPhone.length
+      ? await prisma.suppressionEntry.findMany({ where: { channel: 'SMS', address: { in: withPhone.map(({ phone }) => phone) } }, select: { address: true } })
+      : [];
+    const suppressed = new Set(suppressedRows.map(({ address }) => address));
+    const prepared = withPhone.filter(({ phone }) => !suppressed.has(phone)).map(({ contactId, phone, firstName }) => ({
+      contactId,
+      phone,
+      body: `${parsed.data.message.replaceAll('{prenom}', firstName || '')}${/STOP SMS/i.test(parsed.data.message) ? '' : '\nSTOP SMS'}`,
+    }));
+    if (!prepared.length) return NextResponse.json({
+      error: `Aucun destinataire éligible. Vérifiez les numéros au format international et les suppressions SMS. ${missingPhone ? `${missingPhone} contact(s) sans numéro valide.` : ''}`.trim(),
+      skippedWithoutPhone: missingPhone,
+      suppressed: suppressed.size,
+    }, { status: 422 });
+
+    const campaign = await prisma.smsCampaign.create({ data: {
+      name: parsed.data.name,
+      message: parsed.data.message,
+      senderId: parsed.data.senderId,
+      listId: parsed.data.listId ?? null,
+      scheduledAt: parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
+      status: 'SCHEDULED',
+      totalCount: prepared.length,
+    } });
+    const rows = prepared.map((row) => ({ ...row, campaignId: campaign.id, provider: process.env.SMS_PROVIDER ?? 'twilio' }));
+    await prisma.smsMessage.createMany({ data: rows, skipDuplicates: true });
+    await prisma.activityLog.create({
+      data: { actor: user.email, action: 'sms.campaign.created', entity: 'SmsCampaign', entityId: campaign.id, metadata: { queued: rows.length, audience: parsed.data.listId ? 'list' : 'selected_contacts' } },
+    });
+    return NextResponse.json({
+      campaign,
+      queued: rows.length,
+      skippedWithoutPhone: missingPhone,
+      suppressed: suppressed.size,
+      estimate: { ...smsSegments(`${parsed.data.message}\nSTOP SMS`), recipients: rows.length },
+    }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: 'Impossible de créer la campagne SMS. Vérifiez les migrations.' }, { status: 500 });
+  }
 }

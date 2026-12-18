@@ -12,15 +12,21 @@ type SmsCampaign = {
   stats?: Record<string, number>;
 };
 type ContactList = { id: string; name: string };
+type SmsContact = { id: string; email: string; prenom: string; nom: string; phone: string | null; consentTextVersion: string | null; consentSource: string | null; consentAt: string | null };
 type CampaignResponse = {
   campaign: SmsCampaign;
   queued: number;
   consentMissing?: string[];
+  skippedWithoutPhone?: number;
 };
 
 export default function SmsPage() {
   const [data, setData] = useState<SmsCampaign[]>([]);
   const [lists, setLists] = useState<ContactList[]>([]);
+  const [audienceMode, setAudienceMode] = useState<'list' | 'contacts'>('list');
+  const [contacts, setContacts] = useState<SmsContact[]>([]);
+  const [contactSearch, setContactSearch] = useState('');
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [form, setForm] = useState({ name: '', message: '', senderId: '', listId: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,6 +50,18 @@ export default function SmsPage() {
       .then((result) => setProviderReady(Boolean(result.providers?.some((provider) => provider.channel === 'sms' && provider.provider === 'twilio' && provider.configured && provider.isDefault))));
   }, []);
 
+  useEffect(() => {
+    if (audienceMode !== 'contacts') return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ page: '1', pageSize: '100' });
+    if (contactSearch.trim()) query.set('q', contactSearch.trim());
+    fetch(`/api/contacts?${query.toString()}`, { signal: controller.signal })
+      .then((response) => response.json() as Promise<{ contacts?: SmsContact[] }>)
+      .then((result) => setContacts(result.contacts ?? []))
+      .catch(() => { if (!controller.signal.aborted) setContacts([]); });
+    return () => controller.abort();
+  }, [audienceMode, contactSearch]);
+
   const count = (value: string) => {
     const gsm = /^[\u0000-\u007f£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà]*$/.test(value);
     const characters = [...value].length;
@@ -62,16 +80,18 @@ export default function SmsPage() {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          ...form,
+          name: form.name,
+          message: form.message,
+          senderId: form.senderId,
+          ...(audienceMode === 'list' ? { listId: form.listId } : { contactIds: selectedContactIds }),
           ...(scheduledAt ? { scheduledAt: new Date(scheduledAt).toISOString() } : {}),
         }),
       });
       const result = await response.json() as CampaignResponse & { error?: string };
       if (!response.ok) throw new Error(result.error ?? 'Impossible de créer la campagne.');
       setData((previous) => [result.campaign, ...previous]);
-      setError(result.consentMissing?.length
-        ? `Campagne bloquée. Consentement manquant : ${result.consentMissing.join(', ')}`
-        : `${result.queued} destinataires ajoutés à la file.`);
+      setError(`${result.queued} destinataire(s) ajouté(s) à la file.${result.skippedWithoutPhone ? ` ${result.skippedWithoutPhone} contact(s) ignoré(s) sans numéro valide.` : ''}`);
+      setSelectedContactIds([]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Impossible de créer la campagne.');
     } finally {
@@ -125,9 +145,24 @@ export default function SmsPage() {
           <label>Message<textarea required maxLength={1900} value={form.message} onChange={(event) => { setForm({ ...form, message: event.target.value }); count(`${event.target.value}\nSTOP SMS`); }} placeholder="Bonjour {prenom}, votre contrat…" /></label>
           <small>{estimate.encoding} · {estimate.segments} segment(s) estimé(s) · STOP SMS ajouté automatiquement</small>
           <label>Sender ID / numéro Twilio<input required maxLength={16} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} placeholder="+216… ou identifiant validé" /></label>
-          <label>Liste<select required value={form.listId} onChange={(event) => setForm({ ...form, listId: event.target.value })}><option value="">Choisir une liste</option>{lists.map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
+          <label>Audience<select value={audienceMode} onChange={(event) => setAudienceMode(event.target.value as 'list' | 'contacts')}><option value="list">Toute une liste</option><option value="contacts">Contacts choisis</option></select></label>
+          {audienceMode === 'list' ? (
+            <label>Liste<select required value={form.listId} onChange={(event) => setForm({ ...form, listId: event.target.value })}><option value="">Choisir une liste</option>{lists.map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
+          ) : (
+            <div className="sms-contact-picker">
+              <label>Rechercher des contacts<input value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} placeholder="Nom, prénom ou e-mail" /></label>
+              <div className="sms-contact-picker-list" role="group" aria-label="Choisir des contacts">
+                {contacts.length ? contacts.map((contact) => <label className="sms-contact-option" key={contact.id}>
+                  <input type="checkbox" checked={selectedContactIds.includes(contact.id)} onChange={(event) => setSelectedContactIds((current) => event.target.checked ? [...new Set([...current, contact.id])] : current.filter((id) => id !== contact.id))} />
+                  <span><strong>{[contact.prenom, contact.nom].filter(Boolean).join(' ') || contact.email}</strong><small>{contact.email} · {contact.phone ?? 'Aucun téléphone'}</small></span>
+                  <em className={contact.phone && contact.consentTextVersion && contact.consentSource && contact.consentAt ? 'is-eligible' : 'is-ineligible'}>{contact.phone && contact.consentTextVersion && contact.consentSource && contact.consentAt ? 'SMS prêt' : 'À compléter'}</em>
+                </label>) : <p className="sms-contact-empty">Aucun contact trouvé.</p>}
+              </div>
+              <small>{selectedContactIds.length} contact(s) sélectionné(s). Ajoutez un téléphone et la version du consentement SMS sur la fiche contact si nécessaire.</small>
+            </div>
+          )}
           <label>Programmer (UTC, facultatif)<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>
-          <button className="button-primary sms-create-button" disabled={busy || !providerReady}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez Twilio pour continuer' : 'Créer la campagne'}</button>
+          <button className="button-primary sms-create-button" disabled={busy || !providerReady || (audienceMode === 'contacts' && selectedContactIds.length === 0)}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez Twilio pour continuer' : 'Créer la campagne'}</button>
           {error && <p className="sms-feedback" role="status">{error}</p>}
         </form>
         <div className="card-surface sms-campaign-list-card">

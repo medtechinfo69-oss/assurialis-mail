@@ -12,6 +12,8 @@ const updateSchema = z.object({
   status: z.enum(['ACTIVE', 'UNSUBSCRIBED', 'BOUNCED', 'COMPLAINED']).optional(),
   consentSource: z.string().trim().max(160).optional().nullable(),
   consentAt: z.string().datetime().optional().nullable(),
+  consentTextVersion: z.string().trim().max(120).optional().nullable(),
+  phone: z.string().trim().max(20).optional().nullable(),
   tagNames: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
   listIds: z.array(z.string().min(1)).max(20).optional(),
 });
@@ -38,6 +40,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       data.email = email;
       data.isRoleAddress = isRoleAddress(email);
     }
+    if (body.phone !== undefined) {
+      const phone = body.phone?.trim() || null;
+      if (phone && !/^\+[1-9]\d{7,14}$/.test(phone)) return NextResponse.json({ error: 'Le téléphone doit être au format international E.164, par exemple +21612345678.' }, { status: 422 });
+      data.phone = phone;
+    }
+    if (body.consentTextVersion !== undefined) data.consentTextVersion = body.consentTextVersion?.trim() || null;
     if (body.nom !== undefined) data.nom = body.nom;
     if (body.prenom !== undefined) data.prenom = body.prenom;
     if (body.status !== undefined) data.status = body.status;
