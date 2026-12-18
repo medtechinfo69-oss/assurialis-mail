@@ -26,6 +26,17 @@ The app's internal campaign API is not a Twilio API key and is not open to anony
 4. Twilio signs its requests. The app validates `X-Twilio-Signature` using the stored Auth Token; unsigned or invalid requests are rejected. STOP messages are added to the shared SMS suppression list and activity log.
 5. Verify Twilio's opt-out/STOP settings for the sender and region as well. Test with a number you control before any campaign.
 
+## France-specific configuration
+
+There is no separate France region selector in Assurialis Mail. Twilio routes based on the destination number; save French recipients in E.164 format (for example, `+33612345678`). Before sending to French mobile networks:
+
+- Use a brand-specific alphanumeric Sender ID for A2P traffic. Avoid numeric/mobile senders and generic names. Twilio's France guidance says special characters in alphanumeric IDs are strictly forbidden; some sensitive IDs may require a Letter of Authorization.
+- Follow Twilio's current France rules for marketing: 08:00–21:30 French local time, Monday through Saturday. Sunday and public-holiday marketing traffic can be filtered or blocked. Transactional messages are treated differently; verify your use case with Twilio.
+- French marketing campaigns must offer an opt-out in the recipient's local language. Twilio lists a web opt-out link as acceptable and prohibits using a mobile phone number as the opt-out mechanism. Make sure the opt-out mechanism you include actually records the request and suppresses the number.
+- The current campaign composer appends `STOP SMS` generically and the inbound STOP webhook only works when Twilio can deliver a reply to the configured sender. This is not a complete France-specific opt-out-link flow. Do not use the current automatic suffix as proof of French compliance; configure and test a compliant opt-out method with Twilio before marketing sends to France.
+
+Consult [Twilio's France SMS guidelines](https://www.twilio.com/en-us/guidelines/fr/sms) before launch; carrier rules may change.
+
 ## 4. Add numbers and prepare recipients
 
 1. Open **Contacts**, create or edit a contact, and enter its mobile number in international E.164 form, for example `+21612345678` (plus sign, country code, and digits only).
