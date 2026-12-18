@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { prisma } from '@/lib/prisma';
+import { decryptSecret } from '@/lib/security';
 
 export type SmsStatus = 'queued' | 'sent' | 'delivered' | 'failed' | 'undelivered';
 export interface SmsProvider {
@@ -13,11 +15,20 @@ const mapStatus = (value: string): SmsStatus => {
   if (['accepted', 'scheduled', 'sending'].includes(s)) return 'queued';
   return 'failed';
 };
-export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic'): SmsProvider {
+export async function getConfiguredSmsProvider() {
+  const row = await prisma.providerConfig.findFirst({ where: { channel: 'sms', isDefault: true } });
+  if (row?.encryptedCredentials) {
+    const credentials = JSON.parse(decryptSecret(row.encryptedCredentials)) as Record<string, string>;
+    return { kind: row.provider, credentials };
+  }
+  return { kind: process.env.SMS_PROVIDER ?? 'generic', credentials: {} as Record<string, string> };
+}
+
+export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', credentials: Record<string, string> = {}): SmsProvider {
   return {
     async send(to, body, senderId) {
       if (kind === 'twilio') {
-        const sid = process.env.TWILIO_ACCOUNT_SID, token = process.env.TWILIO_AUTH_TOKEN;
+        const sid = credentials.accountSid ?? process.env.TWILIO_ACCOUNT_SID, token = credentials.authToken ?? process.env.TWILIO_AUTH_TOKEN;
         if (!sid || !token) throw new Error('Twilio credentials are not configured.');
         const data = new URLSearchParams({ To: to, From: senderId, Body: body });
         const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, { method: 'POST', headers: { authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' }, body: data });
@@ -26,14 +37,14 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic'):
         return { id: j.sid };
       }
       if (kind === 'vonage') {
-        const key = process.env.VONAGE_API_KEY, secret = process.env.VONAGE_API_SECRET;
+        const key = credentials.apiKey ?? process.env.VONAGE_API_KEY, secret = credentials.apiSecret ?? process.env.VONAGE_API_SECRET;
         if (!key || !secret) throw new Error('Vonage credentials are not configured.');
         const r = await fetch('https://rest.nexmo.com/sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ api_key: key, api_secret: secret, to: to.replace('+',''), from: senderId, text: body }) });
         const j = await r.json() as { messages?: { 'message-id'?: string; status?: string; 'error-text'?: string }[] };
         const msg = j.messages?.[0]; if (!r.ok || !msg?.['message-id'] || msg.status !== '0') throw new Error(msg?.['error-text'] ?? 'Vonage send failed.');
         return { id: msg['message-id'] };
       }
-      const url = process.env.SMS_GATEWAY_URL, key = process.env.SMS_GATEWAY_TOKEN;
+      const url = credentials.gatewayUrl ?? process.env.SMS_GATEWAY_URL, key = credentials.gatewayToken ?? process.env.SMS_GATEWAY_TOKEN;
       if (!url || !key) throw new Error('Generic SMS gateway credentials are not configured.');
       const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ to, body, from: senderId }) });
       const j = await r.json() as { id?: string }; if (!r.ok || !j.id) throw new Error('Generic SMS gateway send failed.'); return { id: j.id };

@@ -25,6 +25,10 @@ export default function SmsPage() {
   const [busy, setBusy] = useState(false);
   const [estimate, setEstimate] = useState({ encoding: 'GSM-7', segments: 1 });
   const [scheduledAt, setScheduledAt] = useState('');
+  const [twilioSid, setTwilioSid] = useState('');
+  const [twilioToken, setTwilioToken] = useState('');
+  const [providerReady, setProviderReady] = useState(false);
+  const [providerMessage, setProviderMessage] = useState('');
 
   useEffect(() => {
     fetch('/api/sms/campaigns')
@@ -33,6 +37,9 @@ export default function SmsPage() {
     fetch('/api/contact-lists')
       .then((response) => response.json() as Promise<{ lists?: ContactList[] }>)
       .then((result) => setLists(result.lists ?? []));
+    fetch('/api/settings/providers')
+      .then((response) => response.json() as Promise<{ providers?: { channel: string; provider: string; configured: boolean; isDefault: boolean }[] }>)
+      .then((result) => setProviderReady(Boolean(result.providers?.some((provider) => provider.channel === 'sms' && provider.provider === 'twilio' && provider.configured && provider.isDefault))));
   }, []);
 
   const count = (value: string) => {
@@ -70,11 +77,28 @@ export default function SmsPage() {
     }
   }
 
+  async function saveTwilio(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setProviderMessage('');
+    try {
+      const response = await fetch('/api/settings/providers', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel: 'sms', provider: 'twilio', isDefault: true, credentials: JSON.stringify({ accountSid: twilioSid.trim(), authToken: twilioToken }) }) });
+      if (!response.ok) throw new Error('Impossible d’enregistrer la configuration Twilio.');
+      setProviderReady(true); setTwilioSid(''); setTwilioToken(''); setProviderMessage('Configuration Twilio enregistrée de façon chiffrée.');
+    } catch (cause) { setProviderMessage(cause instanceof Error ? cause.message : 'Erreur de configuration.'); }
+  }
+
   return (
     <section className="workspace-page">
       <header className="page-header">
         <div><p className="eyebrow">MESSAGERIE</p><h1>Campagnes SMS</h1><p>SMS avec consentement, suivi et désinscription STOP.</p></div>
       </header>
+      <form className="panel" onSubmit={saveTwilio} style={{ marginBottom: 20 }}>
+        <h2>Configuration du fournisseur SMS</h2>
+        <p>{providerReady ? 'Twilio est configuré. Enregistrez à nouveau pour remplacer les identifiants.' : 'Configurez Twilio pour activer l’envoi. Les identifiants sont chiffrés avant stockage.'}</p>
+        <label>Account SID<input required autoComplete="off" value={twilioSid} onChange={(event) => setTwilioSid(event.target.value)} placeholder="AC…" /></label>
+        <label>Auth Token<input required type="password" autoComplete="new-password" value={twilioToken} onChange={(event) => setTwilioToken(event.target.value)} /></label>
+        <button type="submit">Enregistrer Twilio</button>
+        {providerMessage && <p role="status">{providerMessage}</p>}
+      </form>
       <div className="workspace-grid">
         <form className="panel" onSubmit={submit}>
           <h2>Nouvelle campagne</h2>

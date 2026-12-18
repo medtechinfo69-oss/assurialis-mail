@@ -1,11 +1,11 @@
 import { NextRequest,NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { createSmsProvider } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider } from '@/lib/sms';
 export const runtime='nodejs';export const maxDuration=60;
 export async function GET(req:NextRequest){
  const auth=req.headers.get('authorization');if(!process.env.CRON_SECRET||auth!==`Bearer ${process.env.CRON_SECRET}`)return NextResponse.json({error:'Unauthorized'},{status:401});
  const due=await prisma.smsCampaign.findMany({where:{status:{in:['SCHEDULED','SENDING']},OR:[{scheduledAt:null},{scheduledAt:{lte:new Date()}}]},select:{id:true,senderId:true},take:10});
- const provider=createSmsProvider();let sent=0,failed=0;
+ const configured=await getConfiguredSmsProvider();const provider=createSmsProvider(configured.kind,configured.credentials);let sent=0,failed=0;
  for(const campaign of due){await prisma.smsCampaign.updateMany({where:{id:campaign.id,status:{in:['SCHEDULED','SENDING']}},data:{status:'SENDING'}});
   const rows=await prisma.smsMessage.findMany({where:{campaignId:campaign.id,status:'QUEUED',attempts:{lt:4}},take:20,orderBy:{createdAt:'asc'}});
   for(const row of rows){const lock=await prisma.smsMessage.updateMany({where:{id:row.id,status:'QUEUED',attempts:row.attempts},data:{status:'PROCESSING',attempts:{increment:1}}});if(!lock.count)continue;
