@@ -279,9 +279,10 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
     helpUrl: 'https://app.sendgrid.com/settings/api_keys',
     helpLabel: 'Créer une clé API SendGrid',
     steps: [
-      'Créez une clé API avec permission « Mail Send » sur SendGrid.',
-      'L’identifiant SMTP doit rester exactement « apikey » (prérempli automatiquement).',
-      'Collez votre clé API (SG.xxxx…) dans le champ mot de passe.',
+      'Twilio SendGrid est le service e-mail de Twilio : créez une clé API SendGrid avec permission « Mail Send ».',
+      'Utilisez une clé API SendGrid (SG.…), pas l’Account SID/Auth Token de Twilio SMS.',
+      'L’identifiant SMTP doit rester exactement « apikey » (prérempli automatiquement) ; collez la clé API dans le champ mot de passe.',
+      'Vérifiez votre domaine expéditeur dans SendGrid avant le premier envoi, puis utilisez « Tester » après l’ajout.'
     ],
   },
   mailgun: {
@@ -1181,7 +1182,7 @@ export function SettingsWorkspace() {
                   mailjet: 'Mailjet',
                   mailtrap: 'Mailtrap',
                   ses: 'Amazon SES',
-                  sendgrid: 'SendGrid',
+                  sendgrid: 'Twilio SendGrid',
                   mailgun: 'Mailgun EU',
                   smtp2go: 'SMTP2GO',
                   selfhosted: 'VPS Postal',

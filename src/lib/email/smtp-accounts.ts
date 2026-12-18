@@ -59,7 +59,7 @@ export const SMTP_PRESETS: SmtpPreset[] = [
   },
   {
     key: 'sendgrid',
-    label: 'SendGrid / Twilio (50k+/j)',
+    label: 'Twilio SendGrid Email (SMTP)',
     host: 'smtp.sendgrid.net',
     port: 587,
     dailyLimit: 50000,
