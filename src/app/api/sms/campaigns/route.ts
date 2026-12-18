@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
-import { smsSegments } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider, smsSegments } from '@/lib/sms';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET() {
   const user = await requireUser();
@@ -97,12 +98,60 @@ export async function POST(request: NextRequest) {
     } });
     const rows = prepared.map((row) => ({ ...row, campaignId: campaign.id, provider: process.env.SMS_PROVIDER ?? 'twilio' }));
     await prisma.smsMessage.createMany({ data: rows, skipDuplicates: true });
+
+    // Send the first batch before returning for unscheduled campaigns. The scheduled worker retries the rest.
+    let sentImmediately = 0;
+    let immediateFailures = 0;
+    if (!parsed.data.scheduledAt || new Date(parsed.data.scheduledAt) <= new Date()) {
+      const configured = await getConfiguredSmsProvider();
+      const provider = createSmsProvider(configured.kind, configured.credentials);
+      const immediateBatch = await prisma.smsMessage.findMany({
+        where: { campaignId: campaign.id, status: 'QUEUED', attempts: 0 },
+        orderBy: { createdAt: 'asc' },
+        take: 20,
+      });
+      for (const message of immediateBatch) {
+        const lock = await prisma.smsMessage.updateMany({
+          where: { id: message.id, status: 'QUEUED', attempts: 0 },
+          data: { status: 'PROCESSING', attempts: { increment: 1 } },
+        });
+        if (!lock.count) continue;
+        try {
+          const currentContact = await prisma.contact.findUnique({
+            where: { id: message.contactId },
+            select: { consentAt: true, consentSource: true, consentTextVersion: true },
+          });
+          if (!currentContact?.consentAt || !currentContact.consentSource || !currentContact.consentTextVersion) {
+            await prisma.smsMessage.update({ where: { id: message.id }, data: { status: 'SUPPRESSED', lastError: 'Consent evidence missing at send time' } });
+            continue;
+          }
+          if (await prisma.suppressionEntry.findFirst({ where: { channel: 'SMS', address: message.phone } })) {
+            await prisma.smsMessage.update({ where: { id: message.id }, data: { status: 'UNDELIVERED', lastError: 'Suppressed' } });
+            continue;
+          }
+          const result = await provider.send(message.phone, message.body, campaign.senderId);
+          await prisma.smsMessage.update({ where: { id: message.id }, data: { status: 'SENT', provider: configured.kind, providerId: result.id, sentAt: new Date() } });
+          await prisma.smsCampaign.update({ where: { id: campaign.id }, data: { sentCount: { increment: 1 }, status: 'SENDING' } });
+          sentImmediately += 1;
+        } catch (error) {
+          await prisma.smsMessage.update({
+            where: { id: message.id },
+            data: { status: 'QUEUED', lastError: error instanceof Error ? error.message.slice(0, 480) : 'Provider error' },
+          });
+          immediateFailures += 1;
+        }
+      }
+    }
+
     await prisma.activityLog.create({
-      data: { actor: user.email, action: 'sms.campaign.created', entity: 'SmsCampaign', entityId: campaign.id, metadata: { queued: rows.length, audience: parsed.data.listId ? 'list' : 'selected_contacts' } },
+      data: { actor: user.email, action: 'sms.campaign.created', entity: 'SmsCampaign', entityId: campaign.id, metadata: { queued: rows.length, sentImmediately, immediateFailures, audience: parsed.data.listId ? 'list' : 'selected_contacts' } },
     });
     return NextResponse.json({
-      campaign,
+      campaign: { ...campaign, status: sentImmediately ? 'SENDING' : campaign.status },
       queued: rows.length,
+      sentImmediately,
+      pending: Math.max(0, rows.length - sentImmediately),
+      immediateFailures,
       skippedWithoutPhone: missingPhone,
       suppressed: suppressed.size,
       estimate: { ...smsSegments(`${parsed.data.message}\nSTOP SMS`), recipients: rows.length },
