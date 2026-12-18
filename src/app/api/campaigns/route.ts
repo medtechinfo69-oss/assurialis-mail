@@ -6,6 +6,7 @@ import { BUILT_IN_TEMPLATES, type EmailTemplateBlock } from '@/lib/email/templat
 import { campaignDraftSchema } from '@/lib/campaign-validation';
 import { campaignAudienceWhere } from '@/lib/campaign-audience';
 import { campaignReadiness } from '@/lib/campaign-readiness';
+import { hasSenderAccount } from '@/lib/senders/select';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export async function GET() {
   const user = await requireUser();
   if (!user) return unauthorized();
   try {
-    const [campaigns, senders, savedTemplates, lists, segments, deliverability] = await Promise.all([
+    const [campaigns, senders, savedTemplates, lists, segments, deliverability, providerSetting] = await Promise.all([
       prisma.campaign.findMany({
         orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
         take: 100,
@@ -24,7 +25,10 @@ export async function GET() {
       prisma.contactList.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { members: true } } } }),
       prisma.savedSegment.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, filters: true } }),
       prisma.deliverabilitySettings.findUnique({ where: { id: 'default' } }),
+      prisma.messagingProvider.findFirst({ where: { channel: 'EMAIL', isDefault: true }, select: { provider: true, configured: true } }),
     ]);
+    const mailProvider = providerSetting?.configured ? providerSetting.provider : process.env.MAIL_PROVIDER || 'ses';
+    const senderAccountFlags = await Promise.all(senders.map(sender => hasSenderAccount(sender.domain.domain)));
     const campaignIds = campaigns.map(({ id }) => id);
     const [deliveryStats, eventStats] = campaignIds.length ? await Promise.all([
       prisma.campaignDelivery.groupBy({
@@ -76,8 +80,8 @@ export async function GET() {
         createdAt: campaign.createdAt,
         updatedAt: campaign.updatedAt,
       })),
-      senders: senders.map((sender) => {
-        const readiness = campaignReadiness(sender);
+      senders: senders.map((sender, index) => {
+        const readiness = campaignReadiness(sender, senderAccountFlags[index] ?? false, mailProvider);
         return {
           id: sender.id,
           email: sender.email,
@@ -92,7 +96,7 @@ export async function GET() {
       templates,
       lists: lists.map(({ _count, ...list }) => ({ id: list.id, name: list.name, memberCount: _count.members })),
       segments: segments.map(({ id, name }) => ({ id, name })),
-      readiness: campaignReadiness(null),
+      readiness: campaignReadiness(null, false, mailProvider),
       warmup: deliverability ? {
         enabled: deliverability.warmupEnabled,
         startedAt: deliverability.warmupStartedAt,

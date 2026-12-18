@@ -33,12 +33,14 @@ export function recipientEligibilityWhere(): Prisma.ContactWhereInput {
     status: 'ACTIVE',
     consentSource: { not: '' },
     consentAt: { not: null },
+    consentRecords: { some: { noticeAcknowledged: true, partnerOptIn: true } },
+    suppressionEntries: { none: { channel: 'EMAIL' } },
     isRoleAddress: false,
     mxStatus: { not: 'INVALID' },
   };
 }
 
-function whereFromSavedFilters(filters: z.infer<typeof savedSegmentFiltersSchema>): Prisma.ContactWhereInput {
+export function whereFromSavedFilters(filters: z.infer<typeof savedSegmentFiltersSchema>): Prisma.ContactWhereInput {
   const where: Prisma.ContactWhereInput = {};
   if (filters.q.trim()) {
     const q = filters.q.trim();
@@ -52,6 +54,24 @@ function whereFromSavedFilters(filters: z.infer<typeof savedSegmentFiltersSchema
   if (filters.tag) where.tags = { some: { tag: { name: filters.tag } } };
   if (filters.listId) where.lists = { some: { listId: filters.listId } };
   return where;
+}
+
+export async function campaignAudienceSourceWhere(audience: CampaignAudienceSnapshot): Promise<Prisma.ContactWhereInput> {
+  if (audience.type === 'all') return {};
+  if (audience.type === 'list') {
+    const list = await prisma.contactList.findUnique({ where: { id: audience.listId }, select: { id: true } });
+    if (!list) throw new Error('La liste sélectionnée est introuvable.');
+    return { lists: { some: { listId: list.id } } };
+  }
+  if ('filtersSnapshot' in audience) {
+    const parsed = savedSegmentFiltersSchema.safeParse(audience.filtersSnapshot);
+    if (!parsed.success) throw new Error('Filtres de segment invalides.');
+    return whereFromSavedFilters(parsed.data);
+  }
+  const segment = await prisma.savedSegment.findUnique({ where: { id: audience.segmentId }, select: { filters: true } });
+  const parsed = savedSegmentFiltersSchema.safeParse(segment?.filters);
+  if (!parsed.success) throw new Error('Filtres de segment invalides.');
+  return whereFromSavedFilters(parsed.data);
 }
 
 /** Resolves only a server-owned list/segment reference; client filters are never turned into Prisma input directly. */

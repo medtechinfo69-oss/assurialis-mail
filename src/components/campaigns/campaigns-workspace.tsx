@@ -362,7 +362,10 @@ export function CampaignsWorkspace() {
         body: JSON.stringify(scheduledAt ? { scheduledAt } : {}),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok && response.status !== 202) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible de programmer la campagne.');
+      if (!response.ok && response.status !== 202) {
+        const missing = Array.isArray(payload.missingConsent) ? payload.missingConsent.slice(0, 8).map((item: { email?: string }) => item.email).filter(Boolean).join(', ') : '';
+        throw new Error(`${typeof payload.error === 'string' ? payload.error : 'Impossible de programmer la campagne.'}${missing ? ` Destinataires : ${missing}${payload.missingConsent.length > 8 ? ', …' : ''}` : ''}`);
+      }
       setLaunchOpen(false);
       setConfirmed(false);
       setView('library');

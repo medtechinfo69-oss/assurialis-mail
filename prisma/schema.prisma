@@ -101,6 +101,30 @@ enum SenderStatus {
   DISABLED
 }
 
+enum SmsCampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum SmsDeliveryStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  DELIVERED
+  FAILED
+  UNDELIVERED
+  SUPPRESSED
+}
+
+enum SuppressionChannel {
+  EMAIL
+  SMS
+}
+
 model User {
   id           String          @id @default(cuid())
   email        String          @unique @db.VarChar(320)
@@ -133,6 +157,7 @@ model UploadedAsset {
 model Contact {
   id                 String              @id @default(cuid())
   email              String              @unique @db.VarChar(320)
+  phoneNumber        String?             @db.VarChar(16)
   nom                String              @default("") @db.VarChar(120)
   prenom             String              @default("") @db.VarChar(120)
   status             ContactStatus       @default(ACTIVE)
@@ -146,6 +171,9 @@ model Contact {
   tags               ContactTag[]
   lists              ContactListMember[]
   campaignDeliveries CampaignDelivery[]
+  consentRecords     ConsentRecord[]
+  smsMessages        SmsMessage[]
+  suppressionEntries SuppressionEntry[]
 
   @@index([status, createdAt])
   @@index([nom, prenom])
@@ -190,6 +218,7 @@ model ContactList {
   description String?             @db.VarChar(500)
   createdAt   DateTime            @default(now())
   members     ContactListMember[]
+  smsCampaigns SmsCampaign[]
 
   @@map("contact_lists")
 }
@@ -394,6 +423,7 @@ model CampaignDelivery {
   messageId            String?                @unique @db.VarChar(512)
   unsubscribeTokenHash String                 @unique @db.VarChar(64)
   trackingTokenHash    String                 @unique @db.VarChar(64)
+  consentTokenHash     String?                @unique @db.VarChar(64)
   sentAt               DateTime?
   deliveredAt          DateTime?
   firstOpenedAt        DateTime?
@@ -482,4 +512,151 @@ model ActivityLog {
 
   @@index([createdAt])
   @@map("activity_logs")
+}
+
+model ConsentRecord {
+  id                   String   @id @default(cuid())
+  contactId            String
+  contact              Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  noticeAcknowledged   Boolean  @default(false)
+  partnerOptIn         Boolean  @default(false)
+  smsOptIn             Boolean  @default(false)
+  termsVersion         String   @db.VarChar(80)
+  ipAddress            String?  @db.VarChar(64)
+  userAgent            String?  @db.VarChar(512)
+  recordedAt           DateTime @default(now())
+
+  @@index([contactId, recordedAt])
+  @@map("consent_records")
+}
+
+model SmsCampaign {
+  id          String           @id @default(cuid())
+  name        String           @db.VarChar(160)
+  message     String           @db.VarChar(1500)
+  senderId    String           @db.VarChar(16)
+  provider    String           @default("twilio") @db.VarChar(40)
+  prepareCursorId String?
+  prepareDone Boolean          @default(false)
+  listId      String?
+  list        ContactList?     @relation(fields: [listId], references: [id], onDelete: SetNull)
+  status      SmsCampaignStatus @default(DRAFT)
+  scheduledAt DateTime?
+  totalCount  Int              @default(0)
+  sentCount   Int              @default(0)
+  deliveredCount Int           @default(0)
+  failedCount Int              @default(0)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  messages    SmsMessage[]
+
+  @@index([status, scheduledAt])
+  @@map("sms_campaigns")
+}
+
+model SmsMessage {
+  id                String            @id @default(cuid())
+  campaignId        String
+  campaign          SmsCampaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contactId         String
+  contact           Contact           @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  phoneNumber       String            @db.VarChar(16)
+  body              String            @db.VarChar(1600)
+  status            SmsDeliveryStatus @default(QUEUED)
+  provider          String            @db.VarChar(40)
+  providerMessageId String?           @unique @db.VarChar(200)
+  segments          Int               @default(1)
+  attempts          Int               @default(0)
+  nextAttemptAt     DateTime           @default(now())
+  error             String?           @db.VarChar(500)
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, status, createdAt])
+  @@index([phoneNumber, status])
+  @@map("sms_messages")
+}
+
+model SuppressionEntry {
+  id        String             @id @default(cuid())
+  channel   SuppressionChannel
+  value     String             @db.VarChar(320)
+  reason    String             @db.VarChar(120)
+  source    String             @db.VarChar(80)
+  contactId String?
+  contact   Contact?           @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  createdAt DateTime           @default(now())
+
+  @@unique([channel, value])
+  @@index([channel, createdAt])
+  @@map("suppression_list")
+}
+
+model SenderAccount {
+  id                   String   @id @default(cuid())
+  name                 String   @db.VarChar(120)
+  host                 String   @db.VarChar(253)
+  port                 Int
+  username             String   @db.VarChar(320)
+  passwordEncrypted    String   @db.Text
+  passwordIv           String   @db.VarChar(32)
+  fromName             String   @db.VarChar(120)
+  fromEmail            String   @db.VarChar(320)
+  domain               String   @db.VarChar(253)
+  isActive             Boolean  @default(false)
+  dailyLimit           Int      @default(100)
+  hourlyLimit          Int      @default(25)
+  sentCount            Int      @default(0)
+  bouncedCount         Int      @default(0)
+  consecutiveErrors    Int      @default(0)
+  usageHourStartedAt   DateTime @default(now())
+  usageHourSent        Int      @default(0)
+  usageDayStartedAt    DateTime @default(now())
+  usageDaySent         Int      @default(0)
+  lastError            String?  @db.VarChar(500)
+  warmupStartedAt      DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([isActive, updatedAt])
+  @@map("sender_accounts")
+}
+
+model MessagingProvider {
+  id                 String   @id @default(cuid())
+  channel            String   @db.VarChar(12)
+  provider           String   @db.VarChar(40)
+  dailyLimit         Int?
+  monthlyLimit       Int?
+  costPerMessage     Decimal? @db.Decimal(12, 6)
+  configured         Boolean  @default(false)
+  isDefault          Boolean  @default(false)
+  isFallback         Boolean  @default(false)
+  status             String   @default("NOT_CONFIGURED") @db.VarChar(24)
+  commercialModel    String   @default("VARIABLE") @db.VarChar(24)
+  updatedAt          DateTime @updatedAt
+
+  @@unique([channel, provider])
+  @@index([channel, isDefault])
+  @@map("providers")
+}
+
+model SendLog {
+  id             String   @id @default(cuid())
+  actor          String   @default("system") @db.VarChar(120)
+  channel        String   @db.VarChar(12)
+  campaignId     String   @db.VarChar(64)
+  recipient      String   @db.VarChar(320)
+  provider       String   @db.VarChar(40)
+  senderAccountId String? @db.VarChar(64)
+  status         String   @db.VarChar(24)
+  error          String?  @db.VarChar(500)
+  sentAt         DateTime @default(now())
+
+  @@index([campaignId, sentAt])
+  @@index([recipient, sentAt])
+  @@map("send_logs")
 }

@@ -7,6 +7,7 @@ import { errorResponse, requireUser, unauthorized } from '@/lib/api';
 
 const contactInput = z.object({
   email: z.string().trim().email().max(320),
+  phoneNumber: z.string().regex(/^\+[1-9]\d{7,14}$/).optional().nullable(),
   nom: z.string().trim().max(120).default(''),
   prenom: z.string().trim().max(120).default(''),
   status: z.enum(['ACTIVE', 'UNSUBSCRIBED', 'BOUNCED', 'COMPLAINED']).default('ACTIVE'),
@@ -82,6 +83,7 @@ export async function POST(request: NextRequest) {
       return tx.contact.create({
         data: {
           email,
+          phoneNumber: body.phoneNumber?.trim() || null,
           nom: body.nom,
           prenom: body.prenom,
           status: body.status,

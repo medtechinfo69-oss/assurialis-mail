@@ -12,31 +12,40 @@ export async function sendSmtpCampaignEmail({
   content,
   deliveryId,
   messageId,
+  smtpAccount,
+  mailProvider,
 }: {
   sender: SenderIdentity;
+  mailProvider?: string;
+  smtpAccount?: { host: string; port: number; username: string; password: string; fromName: string; fromEmail: string; id: string };
   to: string;
   contact: TemplateContact;
   content: CampaignEmailContent;
   deliveryId: string;
   messageId: string;
 }) {
-  if ((process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase() !== 'smtp') {
+  if ((mailProvider || process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase() !== 'smtp') {
     throw new Error('MAIL_PROVIDER doit valoir smtp pour les campagnes. Aucun envoi SES n’est effectué.');
   }
-  const port = Number(process.env.SMTP_PORT);
-  const host = process.env.SMTP_HOST?.trim();
-  const user = process.env.SMTP_USER?.trim();
-  const password = process.env.SMTP_PASSWORD;
-  const configuredFrom = process.env.SMTP_FROM_EMAIL?.trim().toLowerCase();
+  const port = smtpAccount?.port ?? Number(process.env.SMTP_PORT);
+  const host = smtpAccount?.host.trim() ?? process.env.SMTP_HOST?.trim();
+  const user = smtpAccount?.username.trim() ?? process.env.SMTP_USER?.trim();
+  const password = smtpAccount?.password ?? process.env.SMTP_PASSWORD;
+  const configuredFrom = (smtpAccount?.fromEmail ?? process.env.SMTP_FROM_EMAIL)?.trim().toLowerCase();
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !password) {
     throw new Error('La configuration SMTP est incomplète.');
   }
-  if (!configuredFrom || configuredFrom !== sender.email.toLowerCase()) {
-    throw new Error('SMTP_FROM_EMAIL doit correspondre à l’identité expéditeur vérifiée sélectionnée.');
-  }
+  const senderDomain = sender.email.split('@')[1]?.toLowerCase();
+  const fromIsAllowed = smtpAccount
+    ? configuredFrom?.split('@')[1] === senderDomain
+    : configuredFrom === sender.email.toLowerCase();
+  if (!configuredFrom || !fromIsAllowed) throw new Error('L’adresse From doit correspondre à l’identité vérifiée ou à son domaine.');
   const origin = getPublicAppOrigin();
   const unsubscribeToken = deriveCampaignToken('unsubscribe', deliveryId);
   const trackingToken = deriveCampaignToken('tracking', deliveryId);
+  const consentToken = deriveCampaignToken('consent', deliveryId);
+  const consentUrl = new URL('/consent', origin);
+  consentUrl.searchParams.set('token', consentToken);
   const unsubscribeUrl = new URL('/unsubscribe', origin);
   unsubscribeUrl.searchParams.set('token', unsubscribeToken);
   const oneClickUnsubscribeUrl = new URL('/api/unsubscribe', origin);
@@ -46,6 +55,7 @@ export async function sendSmtpCampaignEmail({
   const render = renderCampaignEmail(content, {
     contact,
     unsubscribeUrl: unsubscribeUrl.toString(),
+    consentUrl: consentUrl.toString(),
     trackingPixelUrl: openUrl.toString(),
     trackLink: (blockId, targetUrl) => {
       const url = new URL('/api/track/click', origin);
@@ -60,9 +70,10 @@ export async function sendSmtpCampaignEmail({
     replyTo: sender.replyTo,
     unsubscribeUrl: oneClickUnsubscribeUrl.toString(),
   });
-  const fromName = sender.displayName.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim();
+  const fromName = (smtpAccount?.fromName ?? sender.displayName).replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim();
+  const fromEmail = smtpAccount?.fromEmail ?? sender.email;
   const message = new Message({
-    from: `${fromName} <${sender.email}>`,
+    from: `${fromName} <${fromEmail}>`,
     to,
     subject: render.subject,
     text: render.text,

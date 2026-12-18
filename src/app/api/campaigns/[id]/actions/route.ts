@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { campaignReadiness } from '@/lib/campaign-readiness';
 import { dispatchPendingCampaignJobs } from '@/lib/campaign-queue';
+import { hasSenderAccount } from '@/lib/senders/select';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,7 +45,12 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const sender = campaign.senderId
     ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })
     : null;
-  const readiness = campaignReadiness(sender);
+  const [accountReady, providerSetting] = await Promise.all([
+    sender ? hasSenderAccount(sender.domain.domain) : Promise.resolve(false),
+    prisma.messagingProvider.findFirst({ where: { channel: 'EMAIL', isDefault: true }, select: { provider: true, configured: true } }),
+  ]);
+  const mailProvider = providerSetting?.configured ? providerSetting.provider : process.env.MAIL_PROVIDER || 'ses';
+  const readiness = campaignReadiness(sender, accountReady, mailProvider);
   if (!readiness.ready) {
     return NextResponse.json({ error: 'La configuration d’envoi n’est pas prête ; la campagne reste en pause.', readiness }, { status: 409 });
   }

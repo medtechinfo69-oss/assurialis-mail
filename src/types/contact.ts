@@ -2,6 +2,7 @@ export type ContactStatusValue = 'ACTIVE' | 'UNSUBSCRIBED' | 'BOUNCED' | 'COMPLA
 export type ContactView = {
   id: string;
   email: string;
+  phoneNumber: string | null;
   nom: string;
   prenom: string;
   status: ContactStatusValue;

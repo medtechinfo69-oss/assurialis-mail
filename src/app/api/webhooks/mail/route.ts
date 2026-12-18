@@ -87,12 +87,20 @@ export async function POST(request: Request) {
           data: { status: 'BOUNCED', failureMessage: input.reason?.slice(0, 500) || 'Rebond signalé par le fournisseur SMTP.' },
         });
         await tx.contact.updateMany({ where: { id: delivery!.contactId, status: 'ACTIVE' }, data: { status: 'BOUNCED' } });
+        await tx.suppressionEntry.upsert({ where: { channel_value: { channel: 'EMAIL', value: delivery!.contact.email } }, create: { channel: 'EMAIL', value: delivery!.contact.email, contactId: delivery!.contactId, reason: 'bounce', source: 'mail-webhook' }, update: { reason: 'bounce', source: 'mail-webhook' } });
+        const sendLog = await tx.sendLog.findFirst({ where: { channel: 'EMAIL', campaignId: delivery!.campaignId, recipient: delivery!.contact.email, senderAccountId: { not: null }, status: 'SENT' }, orderBy: { sentAt: 'desc' } });
+        if (sendLog?.senderAccountId) {
+          await tx.sendLog.update({ where: { id: sendLog.id }, data: { status: 'BOUNCED' } });
+          const account = await tx.senderAccount.findUnique({ where: { id: sendLog.senderAccountId }, select: { sentCount: true, bouncedCount: true } });
+          if (account) await tx.senderAccount.update({ where: { id: sendLog.senderAccountId }, data: { bouncedCount: { increment: 1 }, ...(account.sentCount >= 20 && (account.bouncedCount + 1) / account.sentCount > 0.05 ? { isActive: false, lastError: 'En pause automatique : taux de rebond supérieur à 5 %.' } : {}) } });
+        }
       } else {
         await tx.campaignDelivery.updateMany({
           where: { id: delivery!.id, status: { in: ['SENT', 'BOUNCED', 'COMPLAINED'] } },
           data: { status: 'COMPLAINED', failureMessage: input.reason?.slice(0, 500) || 'Plainte signalée par le fournisseur SMTP.' },
         });
         await tx.contact.updateMany({ where: { id: delivery!.contactId, status: { in: ['ACTIVE', 'BOUNCED'] } }, data: { status: 'COMPLAINED' } });
+        await tx.suppressionEntry.upsert({ where: { channel_value: { channel: 'EMAIL', value: delivery!.contact.email } }, create: { channel: 'EMAIL', value: delivery!.contact.email, contactId: delivery!.contactId, reason: 'complaint', source: 'mail-webhook' }, update: { reason: 'complaint', source: 'mail-webhook' } });
       }
     });
   } catch (error) {

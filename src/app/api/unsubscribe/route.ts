@@ -29,7 +29,9 @@ export async function POST(request: NextRequest) {
     if (!delivery) return pageResponse('Demande prise en compte', 'Cette adresse est déjà désinscrite ou le lien n’est plus valide.');
     const now = new Date();
     await prisma.$transaction(async (tx) => {
+      const contact = await tx.contact.findUnique({ where: { id: delivery.contactId }, select: { email: true } });
       await tx.contact.updateMany({ where: { id: delivery.contactId, status: 'ACTIVE' }, data: { status: 'UNSUBSCRIBED' } });
+      if (contact) await tx.suppressionEntry.upsert({ where: { channel_value: { channel: 'EMAIL', value: contact.email } }, create: { channel: 'EMAIL', value: contact.email, contactId: delivery.contactId, reason: 'unsubscribe', source: 'email-link' }, update: { reason: 'unsubscribe', source: 'email-link' } });
       await tx.campaignDelivery.updateMany({
         where: { contactId: delivery.contactId, status: 'PENDING' },
         data: { status: 'UNSUBSCRIBED', failureMessage: 'Désinscription reçue avant l’envoi.' },

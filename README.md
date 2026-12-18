@@ -2,7 +2,7 @@
 
 Plateforme privée de gestion de contacts et de préparation des e-mails marketing d’Assurialis. Interface en français, prête pour l’internationalisation, charte navy `#0B2A5B` / teal `#0FA3B1` / blanc, slogan « L’assurance en toute confiance », accès réservé à un administrateur.
 
-> **État : phases 1 à 3 en production ; la migration Phase 4 est appliquée, mais le code Phase 4 n’est pas encore déployé.** Les vérifications locales Phase 4 passent : Prisma validate/generate, typecheck, 31 tests, lint et `npx next build` avec des URLs/secrets factices. Le build local a été lancé directement avec `next build` ; `npm run build` n’a pas été exécuté, car il lance `prisma migrate deploy` sur la base pointée par `DATABASE_URL`. La Phase 4 ajoute les brouillons de campagne, le ciblage par contacts/listes/segments, les jobs QStash idempotents, les plafonds de warm-up, le suivi d’ouvertures/clics, la désinscription en un clic et les événements SMTP signés. Les campagnes ne peuvent envoyer qu’avec SMTP générique — aucun repli SES — et restent bloquées sans configuration SMTP complète, APP_URL HTTPS, QStash signé, expéditeur confirmé et domaine vérifié avec SMTP. Aucun identifiant SMTP, secret de webhook ou expéditeur vérifié n’est configuré ; aucun e-mail réel n’a été envoyé. Le projet Supabase dédié `assurialis-mail` (région `eu-central-1`) est provisionné. Les migrations des phases 1 à 4 sont appliquées et suivies dans `_prisma_migrations` ; la migration Phase 4 a un checksum Prisma correspondant au fichier local, RLS est actif sur les quatre nouvelles tables et les rôles API publics n’ont aucun accès. Le déploiement Vercel est en attente : le build actuel récupère le code depuis une archive Google Drive privée, accessible uniquement au propriétaire. Aucun partage public n’a été accordé. La livraison privée par Git a été choisie, mais l’espace de travail n’a pas de dépôt Git et le connecteur GitHub n’est pas disponible dans cette session ; le dépôt privé doit être connecté/poussé vers Vercel avant la publication du code. Le projet Vercel `assurialis-mail` (`prj_unseU8MZmefp5zrLx7eP6bTkQwDo`) sert toujours à `https://assurialis-mail.vercel.app` une version antérieure à la Phase 4. Le compte administrateur `medtechinfo69@gmail.com` utilise une adresse e-mail et un mot de passe, sans 2FA. Les variables DB, `AUTH_SECRET` et `CRON_SECRET` sont configurées dans Vercel.
+> **État de cette branche (18 décembre 2026) :** ajout du recueil de consentement explicite, campagnes SMS en file DB, adaptateurs SMS, journaux de délivrabilité, comptes SMTP chiffrés, contrôles de suppression et paramètres fournisseurs. Ces nouveaux changements et migrations ne sont pas encore appliqués ni testés sur une base ou un compte fournisseur réel. E-mail : SMTP générique opérationnel dans le code existant; les API directes Amazon SES/Brevo/Mailjet ne sont pas implémentées. SMS nécessite des credentials serveur, APP_URL HTTPS, webhook signé et cron Vercel actif. Ne pas traiter cette livraison comme une validation légale ou comme preuve qu’un envoi réel a été testé.
 
 ## Phases livrées
 
@@ -139,7 +139,10 @@ Migrations versionnées :
 - `20261215120000_phase2_domains`
 - `20261215140000_phase3_templates`
 - `20261215150000_supabase_rls` (RLS Supabase, SQL brut)
-- `20261215160000_phase4_campaigns` (campagnes, destinataires, jobs, événements et plafonds de débit ; appliquée en production le 15 décembre 2026, enregistrée dans Supabase et `_prisma_migrations`)
+- `20261215160000_phase4_campaigns` (campagnes e-mail, destinataires, jobs, événements et plafonds de débit)
+- `20261218090000_consent_records` (preuves de consentement horodatées)
+- `20261218100000_consent_links` (jetons de consentement à usage unique)
+- `20261218110000_sms_senders_providers` (campagnes/messages SMS, numéros, comptes SMTP chiffrés, providers, suppressions, journaux et RLS)
 
 Vérifications :
 
@@ -173,3 +176,40 @@ Ne pas lancer de campagne réelle avant que la migration Phase 4 soit appliquée
 - **Phase 7 :** automatisations, formulaires et fonctionnalités avancées.
 
 Aucune phase ultérieure ne doit être démarrée avant confirmation de l’administrateur.
+
+## SMS, fournisseurs et comptes expéditeurs (migration ajoutée)
+
+Les migrations ajoutées sont `20261218090000_consent_records`, `20261218100000_consent_links` et `20261218110000_sms_senders_providers`. Elles ajoutent des tables/colonnes sans supprimer les contacts existants. Appliquer d’abord sur une base de préproduction avec `npx prisma migrate deploy`, puis vérifier les données et déployer. Le script de production `npm run build` applique les migrations automatiquement à l’aide de `DIRECT_URL` ; sauvegarder la base avant déploiement.
+
+### SMS
+
+- Navigation **SMS** : créez une campagne par liste, choisissez un Sender ID approuvé par le transporteur, programmez-la et consultez le statut par message. Les contacts doivent avoir un numéro E.164, être actifs et avoir une preuve SMS explicite (`smsOptIn`). Le formulaire `/consent` recueille une autorisation SMS distincte et facultative ; un simple import avec source/date ne vaut pas preuve d’opt-in SMS.
+- Le formulaire de contact et l’import CSV/XLSX acceptent `phoneNumber`/une colonne téléphone E.164 (ex. `+33612345678`). Les valeurs non conformes sont ignorées pour la colonne téléphone, sans empêcher l’import e-mail.
+- Ajout automatique de « STOP SMS pour vous désinscrire », compteur GSM-7/Unicode, segments et estimation basée uniquement sur le coût saisi dans Paramètres > Fournisseurs. Une mention STOP n’est pas à elle seule une homologation réglementaire; faites valider les mentions par le fournisseur et le conseil juridique.
+- Les messages sont persistés comme file DB idempotente, dispatchés par `/api/cron/sms-dispatch` toutes les 5 minutes, par lots et délai réglables (`SMS_BATCH_SIZE`, `SMS_SEND_DELAY_MS`). Erreurs temporaires réessayées avec backoff, plafond de 4 tentatives, récupération des messages PROCESSING interrompus. Évitez d’activer deux cron concurrents dans plusieurs projets Vercel.
+- Adaptateurs Twilio, Vonage et générique HTTP : `SMS_PROVIDER=twilio|vonage|http`. Les callbacks sont `POST /api/webhooks/sms/{twilio|vonage|http}`. Chaque adaptateur vérifie une signature avant de traiter un reçu ou STOP. Twilio utilise `X-Twilio-Signature`; Vonage et HTTP utilisent le contrat HMAC personnalisé documenté dans `.env.example`, à configurer dans la passerelle. Le générique HTTP attend JSON `{messageId,status}` pour les reçus ou `{keyword:"STOP",from:"+..."}` pour STOP et transmet `callbackUrl` à l’API.
+- Un message STOP ajoute le numéro dans `suppression_list` SMS et marque les messages encore en file comme SUPPRESSED; cela ne désinscrit pas l’adresse e-mail. Les rebonds/plaintes/désinscriptions e-mail créent une suppression EMAIL et restent exclus des envois.
+- Les SMS sont payants selon votre contrat/fournisseur. Aucun prix ni quota par défaut n’est présenté comme un fait; les limites/coûts affichés sont vos entrées éditables.
+
+Variables SMS à définir dans Vercel (serveur seulement):
+
+- Twilio : `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`.
+- Vonage : `SMS_PROVIDER=vonage`, `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `VONAGE_STATUS_URL`, `VONAGE_WEBHOOK_SECRET`.
+- HTTP : `SMS_PROVIDER=http`, `SMS_HTTP_URL`, `SMS_HTTP_STATUS_URL`, `SMS_HTTP_API_KEY`, `SMS_WEBHOOK_SECRET`.
+- Tous les SMS : `APP_URL` HTTPS, `CRON_SECRET`, `SMS_BATCH_SIZE`, `SMS_PREPARE_BATCH_SIZE` et `SMS_SEND_DELAY_MS`. Configurer les callbacks de livraison sur les URL `/api/webhooks/sms/...` et tester les signatures en environnement de staging avant production.
+
+### Rotation légitime de comptes SMTP
+
+Paramètres > Comptes SMTP autorisés accepte hôte, port, identifiant, mot de passe, From et quotas. Le mot de passe est chiffré AES-256-GCM dans la base; la clé `SENDER_SECRET_ENCRYPTION_KEY` (32 octets base64, générer avec `openssl rand -base64 32`) est nécessaire et doit rester stable. Elle n’est jamais renvoyée par l’API ni mise dans une variable `NEXT_PUBLIC_*`. L’adresse From et son domaine doivent déjà être confirmés via Domaines & expéditeurs avec DNS SPF/DKIM/DMARC valide; seules les identités du domaine vérifié sont candidates à l’envoi. La sélection least-used réserve atomiquement un quota journalier/horaire; warm-up sur 7 jours. Trois erreurs consécutives mettent en pause; une plainte/bounce provider supprime le contact et un taux de bounce >5 % après au moins 20 envois met le compte en pause. Une réponse SMTP incertaine ne déclenche aucun renvoi automatique. Les comptes SMTP comptabilisés sont consignés dans `send_logs`.
+
+### Catalogue fournisseurs & limites
+
+Paramètres > Fournisseurs permet de saisir vos limites journalières/mensuelles, coûts, catégorie tarifaire et défaut/repli. Les prix ne sont pas préremplis. Identifiants API restent des variables d’environnement; le bouton de test SMS vérifie les identifiants d’API quand le fournisseur offre un endpoint de compte, tandis que le test SMTP confirme uniquement la bannière réseau et ne vérifie pas nécessairement AUTH. À ce jour, les campagnes e-mail utilisent SMTP; les tuiles Amazon SES API, Brevo API et Mailjet API sont explicitement marquées non implémentées comme API de campagne. Brevo/Mailjet peuvent être utilisés comme relais SMTP si leurs paramètres SMTP sont saisis dans un compte SMTP vérifié. Le fallback automatique SMS n’est essayé que sur erreur permanente explicite, jamais sur erreur transitoire/timeout où le fournisseur pourrait déjà avoir accepté le message (évite les doublons).
+
+### Contrôle des campagnes et tests
+
+- Le lancement e-mail renvoie une liste d’adresses (jusqu’à 100 par réponse) sans consentement partenaire explicite, puis bloque la campagne. Les envois revérifient le statut, la preuve de consentement et la suppression juste avant l’envoi.
+- Les envois sont journalisés dans `send_logs` (canal, campagne, destinataire, fournisseur, compte SMTP si applicable, statut, erreur, horodatage et acteur worker/webhook). La file SMS a un statut de message par numéro.
+- Exécuter `npm test` pour les tests GSM-7/Unicode, quotas warm-up, parsing des callbacks signés Twilio/Vonage et STOP. Déployer d’abord en staging, vérifier les migrations, ajouter une liste de test avec consentements réels, configurer l’expéditeur autorisé, puis envoyer un SMS à un téléphone détenu par l’organisation avant toute campagne.
+
+Important : l’envoi SMS n’a pas été validé avec de vrais credentials depuis ce dépôt; il faudra configurer un compte fournisseur, une signature callback valide, une APP_URL accessible et les migrations avant tout envoi. Vercel Cron ne remplace pas la disponibilité/quotas du transporteur. Aucun mécanisme VPN, proxy ou rotation IP n’est utilisé.

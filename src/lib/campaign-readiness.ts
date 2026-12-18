@@ -13,10 +13,10 @@ export type CampaignReadinessCheck = {
   detail: string;
 };
 
-export function campaignReadiness(sender: CampaignSenderContext | null) {
-  const provider = (process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase();
+export function campaignReadiness(sender: CampaignSenderContext | null, senderAccountReady = false, providerOverride?: string) {
+  const provider = (providerOverride || process.env.MAIL_PROVIDER || 'ses').trim().toLowerCase();
   const rawPort = Number(process.env.SMTP_PORT);
-  const smtpCredentialsReady = Boolean(
+  const smtpCredentialsReady = senderAccountReady || Boolean(
     process.env.SMTP_HOST?.trim() && Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 &&
     process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD,
   );
@@ -27,12 +27,12 @@ export function campaignReadiness(sender: CampaignSenderContext | null) {
   if (sender) {
     try {
       const recentCheck = sender.domain.lastCheckedAt && Date.now() - sender.domain.lastCheckedAt.getTime() <= 7 * 24 * 60 * 60 * 1000;
-      domainReady = sender.domain.status === 'VERIFIED' && Boolean(recentCheck) && isDomainVerifiedForCurrentProvider(sender.domain);
+      domainReady = sender.domain.status === 'VERIFIED' && Boolean(recentCheck) && isDomainVerifiedForCurrentProvider(sender.domain, provider);
     } catch { domainReady = false; }
   }
   const senderReady = Boolean(sender && sender.status === 'VERIFIED' && sender.emailVerifiedAt);
   const configuredFrom = process.env.SMTP_FROM_EMAIL?.trim().toLowerCase() || '';
-  const fromMatchesSender = Boolean(sender && configuredFrom && configuredFrom === sender.email.toLowerCase());
+  const fromMatchesSender = senderAccountReady || Boolean(sender && configuredFrom && configuredFrom === sender.email.toLowerCase());
   const webhookConfigured = Boolean(process.env.MAIL_WEBHOOK_SECRET && process.env.MAIL_WEBHOOK_SECRET.length >= 32);
   const checks: CampaignReadinessCheck[] = [
     {

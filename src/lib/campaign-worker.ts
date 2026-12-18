@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { campaignAudienceSnapshotSchema, campaignAudienceWhere } from '@/lib/campaign-audience';
 import { campaignReadiness } from '@/lib/campaign-readiness';
+import { hasSenderAccount, reserveSenderAccount } from '@/lib/senders/select';
 import { dispatchPendingCampaignJobs } from '@/lib/campaign-queue';
 import { deriveCampaignToken, getPublicAppOrigin, sha256Hex } from '@/lib/campaign-security';
 import { isDisposableEmail, isValidEmail, normalizeEmail } from '@/lib/contacts';
@@ -86,6 +87,7 @@ async function completePrepareBatch(job: CampaignJob, contacts: ContactSnapshot[
       contactId: contact.id,
       unsubscribeTokenHash: sha256Hex(deriveCampaignToken('unsubscribe', id)),
       trackingTokenHash: sha256Hex(deriveCampaignToken('tracking', id)),
+      consentTokenHash: sha256Hex(deriveCampaignToken('consent', id)),
     };
   });
   const nextCursor = contacts.at(-1)?.id ?? null;
@@ -245,12 +247,16 @@ async function recordSendResult({
   success,
   messageId,
   error,
+  recipient,
+  senderAccountId,
 }: {
   deliveryId: string;
   campaignId: string;
   success: boolean;
   messageId: string;
   error?: unknown;
+  recipient: string;
+  senderAccountId: string | null;
 }) {
   const now = new Date();
   const failureMessage = success ? null : smtpFailureSummary(error);
@@ -280,6 +286,7 @@ async function recordSendResult({
         occurredAt: now,
       },
     });
+    await tx.sendLog.create({ data: { actor: 'campaign-worker', channel: 'EMAIL', campaignId, recipient, provider: 'smtp', senderAccountId, status: success ? 'SENT' : 'FAILED', error: failureMessage } });
   });
 }
 
@@ -365,7 +372,10 @@ async function sendCampaignBatch(job: CampaignJob) {
     return;
   }
   let sender = await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } });
-  let readiness = campaignReadiness(sender);
+  let accountReady = sender ? await hasSenderAccount(sender.domain.domain) : false;
+  let providerSetting = await prisma.messagingProvider.findFirst({ where: { channel: 'EMAIL', isDefault: true }, select: { provider: true, configured: true } });
+  let mailProvider = providerSetting?.configured ? providerSetting.provider : process.env.MAIL_PROVIDER || 'ses';
+  let readiness = campaignReadiness(sender, accountReady, mailProvider);
   if (!readiness.ready || !sender) {
     const reason = readiness.checks.filter((check) => check.required && !check.ready).map((check) => check.detail).join(' ')
       || 'L’identité expéditeur est introuvable.';
@@ -425,7 +435,11 @@ async function sendCampaignBatch(job: CampaignJob) {
       where: { id: candidate.contactId },
       select: { id: true, email: true, prenom: true, nom: true, status: true, consentSource: true, consentAt: true, isRoleAddress: true, mxStatus: true },
     });
-    if (!freshContact || !isEligibleContact(freshContact as ContactSnapshot)) {
+    const [emailSuppression, consentProof] = freshContact ? await Promise.all([
+      prisma.suppressionEntry.findUnique({ where: { channel_value: { channel: 'EMAIL', value: normalizeEmail(freshContact.email) } }, select: { id: true } }),
+      prisma.consentRecord.findFirst({ where: { contactId: candidate.contactId, noticeAcknowledged: true, partnerOptIn: true }, select: { id: true } }),
+    ]) : [null, null];
+    if (!freshContact || !isEligibleContact(freshContact as ContactSnapshot) || emailSuppression || !consentProof) {
       await markSkipped(candidate.id, campaign.id, 'Le contact a été désinscrit, supprimé ou rendu inéligible avant l’envoi.', freshContact?.status === 'UNSUBSCRIBED' ? 'UNSUBSCRIBED' : 'SKIPPED');
       continue;
     }
@@ -439,7 +453,10 @@ async function sendCampaignBatch(job: CampaignJob) {
     }
 
     sender = await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } });
-    readiness = campaignReadiness(sender);
+    accountReady = sender ? await hasSenderAccount(sender.domain.domain) : false;
+    providerSetting = await prisma.messagingProvider.findFirst({ where: { channel: 'EMAIL', isDefault: true }, select: { provider: true, configured: true } });
+    mailProvider = providerSetting?.configured ? providerSetting.provider : process.env.MAIL_PROVIDER || 'ses';
+    readiness = campaignReadiness(sender, accountReady, mailProvider);
     if (!readiness.ready || !sender) {
       const reason = readiness.checks.filter((check) => check.required && !check.ready).map((check) => check.detail).join(' ')
         || 'L’identité expéditeur est introuvable.';
@@ -455,6 +472,12 @@ async function sendCampaignBatch(job: CampaignJob) {
       break;
     }
 
+    const smtpAccount = accountReady && sender ? await reserveSenderAccount(sender.domain.domain) : null;
+    if (accountReady && !smtpAccount) {
+      await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });
+      delayedUntil = new Date(Date.now() + 60_000);
+      break;
+    }
     const messageId = candidate.messageId || `assurialis.${candidate.id}@${messageDomain}`;
     await prisma.campaignDelivery.updateMany({
       where: { id: candidate.id, status: 'SENDING', messageId: null },
@@ -468,11 +491,18 @@ async function sendCampaignBatch(job: CampaignJob) {
         content: { subject: campaign.subject, preheader: campaign.preheader ?? '', blocks },
         deliveryId: candidate.id,
         messageId,
+        smtpAccount: smtpAccount ?? undefined,
+        mailProvider,
       });
-      await recordSendResult({ deliveryId: candidate.id, campaignId: campaign.id, success: true, messageId });
+      if (smtpAccount) await prisma.senderAccount.update({ where: { id: smtpAccount.id }, data: { consecutiveErrors: 0, lastError: null, sentCount: { increment: 1 } } });
+      await recordSendResult({ deliveryId: candidate.id, campaignId: campaign.id, success: true, messageId, recipient: normalizeEmail(freshContact.email), senderAccountId: smtpAccount?.id ?? null });
     } catch (error) {
       console.warn(`SMTP send failed for campaign delivery ${candidate.id}; no automatic retry was attempted.`);
-      await recordSendResult({ deliveryId: candidate.id, campaignId: campaign.id, success: false, messageId, error });
+      if (smtpAccount) {
+        const stored = await prisma.senderAccount.findUnique({ where: { id: smtpAccount.id }, select: { consecutiveErrors: true } });
+        await prisma.senderAccount.update({ where: { id: smtpAccount.id }, data: { consecutiveErrors: { increment: 1 }, lastError: error instanceof Error ? error.message.slice(0, 500) : 'SMTP error', ...(stored && stored.consecutiveErrors >= 2 ? { isActive: false } : {}) } });
+      }
+      await recordSendResult({ deliveryId: candidate.id, campaignId: campaign.id, success: false, messageId, error, recipient: normalizeEmail(freshContact.email), senderAccountId: smtpAccount?.id ?? null });
     }
   }
 
