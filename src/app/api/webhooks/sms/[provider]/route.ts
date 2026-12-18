@@ -21,7 +21,7 @@ export async function POST(request: NextRequest, context: Context) {
     const event = await getSmsProvider(providerName).parseWebhook(request, raw);
     if (!event) return NextResponse.json({ error: 'Invalid webhook signature or payload.' }, { status: 401 });
     if (event.kind === 'stop') {
-      const contact = await prisma.contact.findUnique({ where: { phoneNumber: event.phoneNumber }, select: { id: true } });
+      const contact = await prisma.contact.findFirst({ where: { phoneNumber: event.phoneNumber }, select: { id: true } });
       await prisma.$transaction(async tx => {
         await tx.suppressionEntry.upsert({ where: { channel_value: { channel: 'SMS', value: event.phoneNumber } }, create: { channel: 'SMS', value: event.phoneNumber, contactId: contact?.id, reason: 'STOP', source: providerName }, update: { reason: 'STOP', source: providerName, contactId: contact?.id } });
         if (contact) await tx.smsMessage.updateMany({ where: { contactId: contact.id, status: { in: ['QUEUED', 'PROCESSING'] } }, data: { status: 'SUPPRESSED', error: 'STOP reçu.' } });
