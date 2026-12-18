@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { AlertTriangle, CheckCircle2, MessageSquareText, Send } from 'lucide-react';
 
 type SmsCampaign = {
   id: string;
@@ -88,12 +89,25 @@ export default function SmsPage() {
     finally { setSavingProvider(false); }
   }
 
+  const summary = data.reduce((totals, campaign) => ({
+    campaigns: totals.campaigns + 1,
+    messages: totals.messages + (campaign._count?.messages ?? 0),
+    delivered: totals.delivered + (campaign.stats?.delivered ?? 0),
+    failed: totals.failed + (campaign.stats?.failed ?? 0),
+  }), { campaigns: 0, messages: 0, delivered: 0, failed: 0 });
+
   return (
     <section className="sms-page">
       <header className="page-heading sms-page-heading">
         <div><p className="eyebrow">MESSAGERIE · SMS</p><h1>Campagnes SMS</h1><p>Envoyez uniquement aux contacts consentants, suivez la livraison et respectez STOP.</p></div>
         <span className={`sms-provider-pill ${providerReady ? 'is-ready' : 'is-pending'}`}><i />{providerReady ? 'Twilio configuré' : 'Configuration requise'}</span>
       </header>
+      <div className="sms-metrics-grid" aria-label="Synthèse des campagnes SMS">
+        <article className="sms-metric-card"><span className="sms-metric-icon metric-teal"><MessageSquareText size={17} /></span><div><strong>{summary.campaigns.toLocaleString('fr-FR')}</strong><small>Campagnes</small></div></article>
+        <article className="sms-metric-card"><span className="sms-metric-icon metric-blue"><Send size={17} /></span><div><strong>{summary.messages.toLocaleString('fr-FR')}</strong><small>Messages en file / envoyés</small></div></article>
+        <article className="sms-metric-card"><span className="sms-metric-icon metric-green"><CheckCircle2 size={17} /></span><div><strong>{summary.delivered.toLocaleString('fr-FR')}</strong><small>Distribués</small></div></article>
+        <article className="sms-metric-card"><span className="sms-metric-icon metric-rose"><AlertTriangle size={17} /></span><div><strong>{summary.failed.toLocaleString('fr-FR')}</strong><small>Échecs</small></div></article>
+      </div>
       <form className="card-surface sms-provider-card" onSubmit={saveTwilio}>
         <div className="sms-section-heading"><div><span className="sms-card-eyebrow">FOURNISSEUR</span><h2>Connecter Twilio</h2><p>Les identifiants sont chiffrés avant stockage. Ils ne seront jamais renvoyés au navigateur.</p></div><span className="sms-provider-logo">T</span></div>
         <div className="sms-provider-fields">
