@@ -160,7 +160,7 @@ npm test
 npx prisma validate
 ```
 
-Le lint utilise la configuration `.eslintrc.json` existante avec le mode de compatibilité ESLint 9. Le build Phase 4 a été vérifié séparément avec `npx next build` et des valeurs d’environnement factices ; ne lancez pas `npm run build` sans vouloir appliquer les migrations configurées dans `DATABASE_URL`.
+Le lint utilise la configuration `.eslintrc.json` existante avec le mode de compatibilité ESLint 9. Le script `npm run build` applique les migrations avant le build local ou de production, et saute les migrations en environnement Vercel Preview. Un build de production exige `DATABASE_URL` et `DIRECT_URL`; configurez ces deux secrets côté production. Les previews ne reçoivent pas les credentials de base de données production.
 
 Les tests couvrent le parseur d’import, les fichiers XLSX / CSV, la normalisation des domaines, les enregistrements DNS, les règles de warm-up, les en-têtes one-click, la validation/rendu des campagnes, les signatures de suivi et de webhook, et les gates SMTP. Les tests DNS sont unitaires ; la propagation DNS réelle, QStash, les identifiants SMTP, le webhook du prestataire et tout envoi de confirmation/campagne doivent être vérifiés par l’opérateur après configuration. Aucun message réel n’est envoyé par la suite de tests.
 
