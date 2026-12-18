@@ -34,7 +34,6 @@ export default function SmsPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [estimate, setEstimate] = useState({ encoding: 'GSM-7', segments: 1 });
-  const [scheduledAt, setScheduledAt] = useState('');
   const [twilioSid, setTwilioSid] = useState('');
   const [twilioToken, setTwilioToken] = useState('');
   const [providerReady, setProviderReady] = useState(false);
@@ -87,7 +86,6 @@ export default function SmsPage() {
           message: form.message,
           senderId: form.senderId,
           ...(audienceMode === 'list' ? { listId: form.listId } : { contactIds: selectedContactIds }),
-          ...(scheduledAt ? { scheduledAt: new Date(scheduledAt).toISOString() } : {}),
         }),
       });
       const result = await response.json() as CampaignResponse & { error?: string };
@@ -164,8 +162,8 @@ export default function SmsPage() {
               <small>{selectedContactIds.length} contact(s) sélectionné(s). Ajoutez un téléphone et la version du consentement SMS sur la fiche contact si nécessaire.</small>
             </div>
           )}
-          <label>Programmer (UTC, facultatif)<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>
-          <button className="button-primary sms-create-button" disabled={busy || !providerReady || (audienceMode === 'contacts' && selectedContactIds.length === 0)}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez Twilio pour continuer' : 'Créer la campagne'}</button>
+          <small>L’envoi démarre dès la création. Le premier lot part immédiatement; les éventuels SMS restants restent en file de traitement.</small>
+          <button className="button-primary sms-create-button" disabled={busy || !providerReady || (audienceMode === 'contacts' && selectedContactIds.length === 0)}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez Twilio pour continuer' : 'Créer et envoyer maintenant'}</button>
           {error && <p className="sms-feedback" role="status">{error}</p>}
         </form>
         <div className="card-surface sms-campaign-list-card">

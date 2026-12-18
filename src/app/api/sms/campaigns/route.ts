@@ -35,7 +35,6 @@ const campaignInput = z.object({
   senderId: z.string().trim().regex(/^(?:\+[1-9]\d{7,14}|[A-Za-z0-9]{1,11})$/),
   listId: z.string().min(1).optional(),
   contactIds: z.array(z.string().min(1)).max(1000).optional(),
-  scheduledAt: z.string().datetime().optional(),
 }).refine((data) => Boolean(data.listId) !== Boolean(data.contactIds?.length), {
   message: 'Choisissez une liste ou des contacts, pas les deux.',
 });
@@ -92,17 +91,17 @@ export async function POST(request: NextRequest) {
       message: parsed.data.message,
       senderId: parsed.data.senderId,
       listId: parsed.data.listId ?? null,
-      scheduledAt: parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
-      status: 'SCHEDULED',
+      scheduledAt: null,
+      status: 'SENDING',
       totalCount: prepared.length,
     } });
     const rows = prepared.map((row) => ({ ...row, campaignId: campaign.id, provider: process.env.SMS_PROVIDER ?? 'twilio' }));
     await prisma.smsMessage.createMany({ data: rows, skipDuplicates: true });
 
-    // Send the first batch before returning for unscheduled campaigns. The scheduled worker retries the rest.
+    // Send the first batch before returning; the scheduled worker handles the remaining queue.
     let sentImmediately = 0;
     let immediateFailures = 0;
-    if (!parsed.data.scheduledAt || new Date(parsed.data.scheduledAt) <= new Date()) {
+    {
       const configured = await getConfiguredSmsProvider();
       const provider = createSmsProvider(configured.kind, configured.credentials);
       const immediateBatch = await prisma.smsMessage.findMany({
