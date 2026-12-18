@@ -47,7 +47,7 @@
     },
     "sms-send": {
       "path": "/api/cron/sms-send",
-      "schedule": "*/5 * * * *",
+      "schedule": "*/15 * * * *",
       "requestMethod": "GET"
     }
   }
