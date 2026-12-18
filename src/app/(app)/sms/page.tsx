@@ -34,7 +34,7 @@ export default function SmsPage() {
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [form, setForm] = useState({ name: '', message: '', senderId: '', listId: '' });
   const [twilioTemplates, setTwilioTemplates] = useState<TwilioContentTemplate[]>([]);
-  const [selectedContentSid, setSelectedContentSid] = useState('');
+  const [selectedContentSid, setSelectedContentSid] = useState('NAME:sms_event_notifications');
   const [contentVariables, setContentVariables] = useState<Record<string, string>>({});
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [templateMessage, setTemplateMessage] = useState('');
@@ -186,13 +186,13 @@ export default function SmsPage() {
         <form className="card-surface sms-campaign-card" onSubmit={submit}>
           <div className="sms-section-heading"><div><span className="sms-card-eyebrow">CAMPAGNE</span><h2>Nouvelle campagne</h2></div></div>
           <label>Nom<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-          <label>Message<textarea required maxLength={1900} value={form.message} onChange={(event) => { setForm({ ...form, message: event.target.value }); count(`${event.target.value}\nSTOP SMS`); }} placeholder="Bonjour {prenom}, votre contrat…" /></label>
+          <label>{selectedContentSid ? 'Message de secours / note interne (optionnel avec modèle)' : 'Message'}<textarea required={!selectedContentSid} maxLength={1900} value={form.message} onChange={(event) => { setForm({ ...form, message: event.target.value }); count(`${event.target.value}\nSTOP SMS`); }} placeholder="Bonjour {prenom}, votre contrat…" /></label>
           <small>{selectedContentSid ? 'Le modèle Twilio choisi est envoyé à la place du texte ci-dessus ; vérifiez qu’il inclut vos mentions de conformité et de désinscription.' : `${estimate.encoding} · ${estimate.segments} segment(s) estimé(s) · STOP SMS ajouté automatiquement`}</small>
           <div className="sms-template-picker">
             <div className="sms-section-heading"><div><span className="sms-card-eyebrow">MODÈLES TWILIO</span><h2>Modèle d’essai (facultatif)</h2><p>Chargez les modèles Content accessibles avec les identifiants Twilio configurés.</p></div><button type="button" className="button-secondary" onClick={() => void loadTwilioTemplates()} disabled={!providerReady || loadingTemplates}>{loadingTemplates ? 'Chargement…' : 'Charger depuis Twilio'}</button></div>
-            {twilioTemplates.length > 0 && <label>Modèle<select value={selectedContentSid} onChange={(event) => selectContentTemplate(event.target.value)}><option value="">Texte libre (envoi SMS standard)</option>{twilioTemplates.map((template) => <option value={template.sid} key={template.sid}>{template.name} · {template.sid}</option>)}</select></label>}
-            {selectedContentSid && <small>Pour personnaliser avec le prénom du destinataire, saisissez <code>{'{prenom}'}</code> dans la valeur d’une variable.</small>}
-            {selectedContentSid && Object.keys(contentVariables).map((key) => <label key={key}>Variable {key}<input required value={contentVariables[key] ?? ''} onChange={(event) => setContentVariables((current) => ({ ...current, [key]: event.target.value }))} placeholder={twilioTemplates.find((item) => item.sid === selectedContentSid)?.variables[key] ?? `Valeur ${key}`} /></label>)}
+            <label>Modèle<select value={selectedContentSid} onChange={(event) => selectContentTemplate(event.target.value)}><option value="NAME:sms_event_notifications">Modèle prédéfini d’essai · sms_event_notifications</option><option value="">Texte libre (nécessite un compte autorisé aux SMS personnalisés)</option>{twilioTemplates.map((template) => <option value={template.sid} key={template.sid}>{template.name} · {template.sid}</option>)}</select></label>
+            {selectedContentSid && !selectedContentSid.startsWith('NAME:') && <small>Pour personnaliser avec le prénom du destinataire, saisissez <code>{'{prenom}'}</code> dans la valeur d’une variable.</small>}
+            {selectedContentSid && !selectedContentSid.startsWith('NAME:') && Object.keys(contentVariables).map((key) => <label key={key}>Variable {key}<input required value={contentVariables[key] ?? ''} onChange={(event) => setContentVariables((current) => ({ ...current, [key]: event.target.value }))} placeholder={twilioTemplates.find((item) => item.sid === selectedContentSid)?.variables[key] ?? `Valeur ${key}`} /></label>)}
             {templateMessage && <small role="status">{templateMessage}</small>}
           </div>
           <label>Sender ID / numéro Twilio<input required maxLength={16} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} placeholder="+216… ou identifiant validé" /></label>

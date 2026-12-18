@@ -36,7 +36,10 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
         const sid = credentials.accountSid ?? process.env.TWILIO_ACCOUNT_SID, token = credentials.authToken ?? process.env.TWILIO_AUTH_TOKEN;
         if (!sid || !token) throw new Error('Twilio credentials are not configured.');
         const data = new URLSearchParams({ To: to, From: senderId });
-        if (template?.contentSid) {
+        if (template?.contentSid?.startsWith('NAME:')) {
+          // Twilio trial-only preset template names are sent in Body, never as campaign text.
+          data.set('Body', template.contentSid.slice('NAME:'.length));
+        } else if (template?.contentSid) {
           data.set('ContentSid', template.contentSid);
           if (template.contentVariables && Object.keys(template.contentVariables).length) {
             data.set('ContentVariables', JSON.stringify(template.contentVariables));

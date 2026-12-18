@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret } from '@/lib/security';
-import { sendTwilioCommsEmail } from '@/lib/email/twilio-comms';
+import { formatTwilioCommsEmailError, sendTwilioCommsEmail } from '@/lib/email/twilio-comms';
 import { formatSmtpError, isSmtpAuthOrConnectError, sendTestSmtpEmail, toSafeSmtpAccount } from '@/lib/email/smtp-accounts';
 
 export const runtime = 'nodejs';
@@ -67,7 +67,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       account: toSafeSmtpAccount(updated),
     });
   } catch (error) {
-    const message = formatSmtpError(error);
+    const message = account.providerPreset === 'twilio_email'
+      ? formatTwilioCommsEmailError(error, account.username)
+      : formatSmtpError(error);
     const disable = isSmtpAuthOrConnectError(error);
     const updated = await prisma.smtpAccount.update({
       where: { id },

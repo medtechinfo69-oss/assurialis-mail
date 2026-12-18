@@ -878,7 +878,7 @@ export function SettingsWorkspace() {
       toast.success(`Test réussi — ${account.fromEmail} est vérifié et actif !`);
       await load();
     } catch (error) {
-      toast.error('Échec du test SMTP', { description: error instanceof Error ? error.message : 'Vérifiez vos identifiants.' });
+      toast.error(account.providerPreset === 'twilio_email' ? 'Échec du test Twilio Email' : 'Échec du test SMTP', { description: error instanceof Error ? error.message : 'Vérifiez les identifiants et l’adresse expéditeur.' });
       await load();
     } finally {
       setTestingId(null);
@@ -1770,7 +1770,7 @@ export function SettingsWorkspace() {
                       {verifyState.status === 'checking' ? (
                         <>
                           <LoaderCircle size={15} className="campaign-spin" />
-                          <span>Vérification SMTP en temps réel vers <code>{form.host || 'serveur'}:{form.port}</code>…</span>
+                          <span>{form.providerPreset === 'twilio_email' ? 'Vérification des identifiants Twilio Email…' : <>Vérification SMTP en temps réel vers <code>{form.host || 'serveur'}:{form.port}</code>…</>}</span>
                         </>
                       ) : verifyState.status === 'ok' ? (
                         <>
@@ -1809,8 +1809,9 @@ export function SettingsWorkspace() {
                                 : curr.username,
                             }));
                           }}
-                          placeholder="contact@votre-domaine.fr"
+                          placeholder={form.providerPreset === 'twilio_email' && form.username ? `${form.username}@twilio.email` : 'contact@votre-domaine.fr'}
                         />
+                        {form.providerPreset === 'twilio_email' && <small className="smtp-field-hint">Pour utiliser l’expéditeur d’essai Twilio, saisissez exactement <code>{form.username ? `${form.username}@twilio.email` : 'AccountSID@twilio.email'}</code>. Pour votre propre domaine, vérifiez l’expéditeur dans Twilio.</small>}
                       </div>
 
                       {/* Show Host directly for custom/self-hosted relays */}

@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sendTwilioCommsEmail } from '../src/lib/email/twilio-comms';
+import { formatTwilioCommsEmailError, sendTwilioCommsEmail } from '../src/lib/email/twilio-comms';
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Twilio Comms email API', () => {
+  it('gives Twilio-specific sender guidance instead of misleading SMTP 550 advice', () => {
+    const message = formatTwilioCommsEmailError(new Error('550 sender address not verified'), 'AC-test');
+    expect(message).toContain('AC-test@twilio.email');
+    expect(message).toContain('verify your own sender/domain');
+  });
+
   it('posts email content using server-side Basic auth and the supplied sender', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sid: 'EM123' }), { status: 201 }));
     vi.stubGlobal('fetch', fetchMock);

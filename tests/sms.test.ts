@@ -29,6 +29,21 @@ describe('SMS compliance and provider utilities', () => {
     }
   });
 
+  it('sends Twilio trial preset template names as the template token in Body, not campaign text', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sid: 'SM123' }), { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const provider = createSmsProvider('twilio', { accountSid: 'AC-test', authToken: 'token' });
+      await provider.send('+21612345678', 'custom text must not be sent', '+17372508034', { contentSid: 'NAME:sms_event_notifications' });
+      const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+      const params = new URLSearchParams(String(request.body));
+      expect(params.get('Body')).toBe('sms_event_notifications');
+      expect(params.has('ContentSid')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('estimates GSM and Unicode multipart segments', () => {
     expect(smsSegments('A'.repeat(161)).segments).toBe(2);
     expect(smsSegments('😀'.repeat(71)).segments).toBe(2);

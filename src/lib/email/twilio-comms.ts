@@ -9,6 +9,15 @@ export type TwilioCommsEmailInput = {
   html: string;
 };
 
+export function formatTwilioCommsEmailError(error: unknown, accountSid?: string) {
+  const message = error instanceof Error ? error.message : String(error ?? 'Twilio Comms Email send failed.');
+  if (/\b550\b|\b553\b|\b554\b|sender.*(denied|verified|refused)|from.*(denied|verified|refused)/i.test(message)) {
+    const expectedFrom = accountSid ? `${accountSid}@twilio.email` : 'AccountSID@twilio.email';
+    return `Twilio Comms Email refused the sender address. For trial sending, use the Twilio-provided address ${expectedFrom} exactly, or verify your own sender/domain in Twilio; also verify the recipient if the trial requires it. Twilio response: ${message}`;
+  }
+  return message;
+}
+
 export async function sendTwilioCommsEmail(input: TwilioCommsEmailInput) {
   const response = await fetch('https://comms.twilio.com/v1/Emails', {
     method: 'POST',

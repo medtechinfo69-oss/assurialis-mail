@@ -39,14 +39,16 @@ export async function GET() {
 
 const campaignInput = z.object({
   name: z.string().trim().min(1).max(160),
-  message: z.string().trim().min(1).max(1900),
+  message: z.string().trim().max(1900).default(''),
   senderId: z.string().trim().regex(/^(?:\+[1-9]\d{7,14}|[A-Za-z0-9]{1,11})$/),
-  contentSid: z.string().trim().regex(/^HX[a-fA-F0-9]{32}$/).optional(),
+  contentSid: z.string().trim().regex(/^(?:HX[a-fA-F0-9]{32}|NAME:[a-z0-9_]{1,80})$/i).optional(),
   contentVariables: z.record(z.string(), z.string().max(500)).optional(),
   listId: z.string().min(1).optional(),
   contactIds: z.array(z.string().min(1)).max(1000).optional(),
 }).refine((data) => Boolean(data.listId) !== Boolean(data.contactIds?.length), {
   message: 'Choisissez une liste ou des contacts, pas les deux.',
+}).refine((data) => Boolean(data.contentSid || data.message), {
+  message: 'Saisissez un texte ou choisissez un modèle Twilio.',
 });
 
 export async function POST(request: NextRequest) {
@@ -155,8 +157,10 @@ export async function POST(request: NextRequest) {
           if (permanent) await prisma.smsCampaign.update({ where: { id: campaign.id }, data: { failedCount: { increment: 1 } } });
           immediateFailures += 1;
           immediateErrors.push(permanent && isPermanentSmsSendError(error)
-            ? campaign.contentSid
-              ? `${errorMessage}. Twilio did not accept this Content SID for the trial account. Choose a predefined SMS template exposed by Twilio Content API, or use a Twilio account that permits custom messages.`
+            ? campaign.contentSid?.startsWith('NAME:')
+              ? `${errorMessage}. Twilio rejected the predefined template name “${campaign.contentSid.slice('NAME:'.length)}”. Only template names enabled for this trial account can be used.`
+              : campaign.contentSid
+                ? `${errorMessage}. Twilio did not accept this Content SID for the trial account. Choose a predefined SMS template exposed by Twilio Content API, or use a Twilio account that permits custom messages.`
               : `${errorMessage}. This campaign is sending custom SMS text. Select a predefined Twilio Content template or use an account that permits custom messages.`
             : errorMessage.slice(0, 300));
         }
