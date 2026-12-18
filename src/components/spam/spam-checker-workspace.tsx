@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -26,30 +26,44 @@ export function SpamCheckerWorkspace() {
   const [bodyText, setBodyText] = useState(extractBodyTextFromBlocks(DEFAULT_TEMPLATE.blocks));
   const [result, setResult] = useState<SpamAnalysisResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const requestRef = useRef<AbortController | null>(null);
 
   async function runCheck(event?: FormEvent) {
     event?.preventDefault();
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     setLoading(true);
     try {
       const res = await fetch('/api/spam-check', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ subject, preheader, bodyText, fromEmail, fromName }),
+        signal: controller.signal,
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Analyse impossible.');
-      setResult(payload.analysis as SpamAnalysisResult);
+      if (!controller.signal.aborted) setResult(payload.analysis as SpamAnalysisResult);
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       toast.error(err instanceof Error ? err.message : 'Erreur lors de l’analyse.');
     } finally {
-      setLoading(false);
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    void runCheck();
+    const timer = window.setTimeout(() => { void runCheck(); }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      requestRef.current?.abort();
+    };
+    // Debounce live analysis as the email draft changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [subject, preheader, bodyText, fromEmail, fromName]);
 
   function loadTemplate(id: string) {
     const tpl = BUILT_IN_TEMPLATES.find((t) => t.id === id);
@@ -71,7 +85,7 @@ export function SpamCheckerWorkspace() {
         <div>
           <div className="eyebrow text-teal"><span className="eyebrow-dot" /> SCORE ANTI-SPAM</div>
           <h1>Vérifiez votre e-mail avant l’envoi.</h1>
-          <p>Détectez les mots sensibles (FR/EN), liens à risque, défauts d’objet et problèmes SPF/DKIM/DMARC.</p>
+          <p>Le score se recalcule automatiquement pendant la saisie (après une courte pause). Il repère les signaux à risque et la configuration connue de votre domaine.</p>
         </div>
         <div className="heading-actions">
           <select
@@ -134,7 +148,7 @@ export function SpamCheckerWorkspace() {
 
           <button type="submit" className="button-primary" disabled={loading}>
             {loading ? <LoaderCircle size={16} className="campaign-spin" /> : <Sparkles size={16} />}
-            Analyser le risque anti-spam
+            Actualiser l’analyse maintenant
           </button>
         </form>
 
@@ -219,7 +233,7 @@ export function SpamCheckerWorkspace() {
           )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#455972', fontSize: 12.5 }}>
             <ShieldCheck size={16} color="#0FA3B1" />
-            <span>Score heuristique interne : complète les tests réels Mail-Tester / Google Postmaster.</span>
+            <span>Analyse instantanée heuristique uniquement — ce n’est pas un test d’envoi réel ni une vérification en direct auprès de Gmail, Outlook ou des listes anti-spam. Complétez avec un test boîte de réception et Google Postmaster Tools.</span>
           </div>
         </div>
       </div>
