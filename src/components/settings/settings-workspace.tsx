@@ -158,7 +158,7 @@ type AccountForm = {
   isEnabled: boolean;
 };
 
-const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }> = {
+const PROVIDER_META: Partial<Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }>> = {
   gmail: {
     short: 'G',
     color: '#c5221f',
@@ -270,19 +270,6 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
       'Créez des identifiants SMTP dédiés dans SES → Paramètres SMTP (différents de vos clés IAM).',
       'Demandez la sortie du mode Sandbox (200/j) pour débloquer 50 000+ e-mails/jour.',
       'Optionnel : activez une IP dédiée standard ($24,95/mois) ou un plan avec IP gérées pour isoler votre réputation.',
-    ],
-  },
-  sendgrid: {
-    short: 'SG',
-    color: '#1a82e2',
-    bg: '#e6f2fc',
-    helpUrl: 'https://app.sendgrid.com/settings/api_keys',
-    helpLabel: 'Créer une clé API SendGrid',
-    steps: [
-      'Twilio SendGrid est le service e-mail de Twilio : créez une clé API SendGrid avec permission « Mail Send ».',
-      'Utilisez une clé API SendGrid (SG.…), pas l’Account SID/Auth Token de Twilio SMS.',
-      'L’identifiant SMTP doit rester exactement « apikey » (prérempli automatiquement) ; collez la clé API dans le champ mot de passe.',
-      'Vérifiez votre domaine expéditeur dans SendGrid avant le premier envoi, puis utilisez « Tester » après l’ajout.'
     ],
   },
   mailgun: {
@@ -1004,7 +991,7 @@ export function SettingsWorkspace() {
         <div>
           <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI & SÉCURITÉ</div>
           <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
-          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, SendGrid, Mailgun, VPS Postal), et gérez vos identifiants.</p>
+          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Twilio est disponible séparément pour l’envoi de SMS, pas d’e-mails.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
@@ -1176,20 +1163,19 @@ export function SettingsWorkspace() {
             <h3>Ajoutez vos boîtes d’envoi pour multiplier votre volume</h3>
             <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez Gmail, Mailjet (6 000/m gratuits) ou un relais haut volume : la rotation automatique répartira vos campagnes.</p>
             <div className="settings-provider-grid-sm">
-              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'sendgrid', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
+              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
                 const labelMap: Partial<Record<SmtpPresetKey, string>> = {
                   gmail: 'Gmail',
                   mailjet: 'Mailjet',
                   mailtrap: 'Mailtrap',
                   ses: 'Amazon SES',
-                  sendgrid: 'Twilio SendGrid',
                   mailgun: 'Mailgun EU',
                   smtp2go: 'SMTP2GO',
                   selfhosted: 'VPS Postal',
                 };
                 return (
                   <button key={key} type="button" className="provider-quick-btn" onClick={() => openCreate(key)}>
-                    <span style={{ background: PROVIDER_META[key].bg, color: PROVIDER_META[key].color }}>{PROVIDER_META[key].short}</span>
+                    <span style={{ background: (PROVIDER_META[key] ?? PROVIDER_META.custom!).bg, color: (PROVIDER_META[key] ?? PROVIDER_META.custom!).color }}>{(PROVIDER_META[key] ?? PROVIDER_META.custom!).short}</span>
                     <strong>{labelMap[key] ?? key}</strong>
                     <small>+ Ajouter</small>
                   </button>
@@ -1954,7 +1940,7 @@ export function SettingsWorkspace() {
                             }}
                           >
                             <option value={465}>465 (SSL / TLS — Gmail, Yahoo, OVH, Resend)</option>
-                            <option value={587}>587 (STARTTLS — SES, SendGrid, Mailjet, Mailgun)</option>
+                            <option value={587}>587 (STARTTLS — SES, Mailjet, Mailgun)</option>
                             <option value={2525}>2525 (Alternative STARTTLS — Elastic, Mailgun)</option>
                             <option value={25}>25 (Relais VPS direct)</option>
                           </select>
