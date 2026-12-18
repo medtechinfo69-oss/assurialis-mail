@@ -5,6 +5,7 @@ import { renderCampaignEmail, type CampaignEmailContent } from '@/lib/email/camp
 import type { TemplateContact } from '@/lib/email/templates';
 import { deriveCampaignToken, getPublicAppOrigin, signTrackedLink } from '@/lib/campaign-security';
 import { isEmailAllowedByEnv, sanitizeHeaderValue } from '@/lib/email/smtp-accounts';
+import { sendTwilioCommsEmail } from '@/lib/email/twilio-comms';
 
 export type CampaignSmtpTransport = {
   host: string;
@@ -14,6 +15,7 @@ export type CampaignSmtpTransport = {
   fromEmail: string;
   fromName: string;
   replyTo?: string | null;
+  providerPreset?: string;
 };
 
 export async function sendSmtpCampaignEmail({
@@ -96,6 +98,19 @@ export async function sendSmtpCampaignEmail({
     unsubscribeUrl: oneClickUnsubscribeUrl.toString(),
   });
   const fromName = sanitizeHeaderValue(fromNameRaw);
+  if (smtpTransport?.providerPreset === 'twilio_email') {
+    const result = await sendTwilioCommsEmail({
+      accountSid: user,
+      authToken: password,
+      fromEmail,
+      fromName,
+      to,
+      subject: render.subject,
+      text: render.text,
+      html: render.html,
+    });
+    return { messageId: result.id || messageId, subject: render.subject };
+  }
   const message = new Message({
     from: `${fromName} <${fromEmail}>`,
     to,

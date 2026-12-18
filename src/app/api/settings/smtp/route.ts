@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { encryptSecret } from '@/lib/security';
+import { verifyTwilioEmailCredentials } from '@/lib/email/twilio-comms';
 import {
   formatSmtpError,
   getEnvSmtpStatus,
@@ -57,15 +58,21 @@ export async function POST(request: NextRequest) {
 
   if (shouldVerify) {
     try {
-      const check = await verifySmtpCredentials({
-        host: data.host,
-        port: data.port,
-        username: data.username,
-        password: data.password,
-        timeoutMs: 10_000,
-      });
+      const startedAt = Date.now();
+      if (data.providerPreset === 'twilio_email') {
+        await verifyTwilioEmailCredentials(data.username, data.password);
+        latencyMs = Date.now() - startedAt;
+      } else {
+        const check = await verifySmtpCredentials({
+          host: data.host,
+          port: data.port,
+          username: data.username,
+          password: data.password,
+          timeoutMs: 10_000,
+        });
+        latencyMs = check.latencyMs;
+      }
       verified = true;
-      latencyMs = check.latencyMs;
       verifiedAt = new Date();
     } catch (error) {
       return NextResponse.json(

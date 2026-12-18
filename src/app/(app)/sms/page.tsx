@@ -12,6 +12,7 @@ type SmsCampaign = {
   stats?: Record<string, number>;
 };
 type ContactList = { id: string; name: string };
+type TwilioContentTemplate = { sid: string; name: string; language: string; types: Record<string, unknown>; variables: Record<string, string> };
 type SmsContact = { id: string; email: string; prenom: string; nom: string; phone: string | null; consentTextVersion: string | null; consentSource: string | null; consentAt: string | null };
 type CampaignResponse = {
   campaign: SmsCampaign;
@@ -32,6 +33,11 @@ export default function SmsPage() {
   const [contactSearch, setContactSearch] = useState('');
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [form, setForm] = useState({ name: '', message: '', senderId: '', listId: '' });
+  const [twilioTemplates, setTwilioTemplates] = useState<TwilioContentTemplate[]>([]);
+  const [selectedContentSid, setSelectedContentSid] = useState('');
+  const [contentVariables, setContentVariables] = useState<Record<string, string>>({});
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [templateMessage, setTemplateMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [estimate, setEstimate] = useState({ encoding: 'GSM-7', segments: 1 });
@@ -87,6 +93,7 @@ export default function SmsPage() {
           name: form.name,
           message: form.message,
           senderId: form.senderId,
+          ...(selectedContentSid ? { contentSid: selectedContentSid, contentVariables } : {}),
           ...(audienceMode === 'list' ? { listId: form.listId } : { contactIds: selectedContactIds }),
         }),
       });
@@ -101,6 +108,24 @@ export default function SmsPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function loadTwilioTemplates() {
+    setLoadingTemplates(true); setTemplateMessage('');
+    try {
+      const response = await fetch('/api/settings/providers/twilio-content', { cache: 'no-store' });
+      const payload = await response.json() as { templates?: TwilioContentTemplate[]; error?: string };
+      if (!response.ok) throw new Error(payload.error ?? 'Impossible de charger les modèles Twilio.');
+      setTwilioTemplates(payload.templates ?? []);
+      setTemplateMessage(payload.templates?.length ? `${payload.templates.length} modèle(s) chargé(s) depuis Twilio.` : 'Aucun modèle Content accessible pour ce compte. Les modèles prédéfinis d’essai peuvent ne pas être exposés par Content API.');
+    } catch (cause) { setTemplateMessage(cause instanceof Error ? cause.message : 'Erreur lors du chargement des modèles Twilio.'); }
+    finally { setLoadingTemplates(false); }
+  }
+
+  function selectContentTemplate(sid: string) {
+    setSelectedContentSid(sid);
+    const template = twilioTemplates.find((item) => item.sid === sid);
+    setContentVariables(Object.fromEntries(Object.keys(template?.variables ?? {}).map((key) => [key, template?.variables[key] ?? ''])));
   }
 
   async function saveTwilio(event: FormEvent<HTMLFormElement>) {
@@ -162,7 +187,14 @@ export default function SmsPage() {
           <div className="sms-section-heading"><div><span className="sms-card-eyebrow">CAMPAGNE</span><h2>Nouvelle campagne</h2></div></div>
           <label>Nom<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
           <label>Message<textarea required maxLength={1900} value={form.message} onChange={(event) => { setForm({ ...form, message: event.target.value }); count(`${event.target.value}\nSTOP SMS`); }} placeholder="Bonjour {prenom}, votre contrat…" /></label>
-          <small>{estimate.encoding} · {estimate.segments} segment(s) estimé(s) · STOP SMS ajouté automatiquement</small>
+          <small>{selectedContentSid ? 'Le modèle Twilio choisi est envoyé à la place du texte ci-dessus ; vérifiez qu’il inclut vos mentions de conformité et de désinscription.' : `${estimate.encoding} · ${estimate.segments} segment(s) estimé(s) · STOP SMS ajouté automatiquement`}</small>
+          <div className="sms-template-picker">
+            <div className="sms-section-heading"><div><span className="sms-card-eyebrow">MODÈLES TWILIO</span><h2>Modèle d’essai (facultatif)</h2><p>Chargez les modèles Content accessibles avec les identifiants Twilio configurés.</p></div><button type="button" className="button-secondary" onClick={() => void loadTwilioTemplates()} disabled={!providerReady || loadingTemplates}>{loadingTemplates ? 'Chargement…' : 'Charger depuis Twilio'}</button></div>
+            {twilioTemplates.length > 0 && <label>Modèle<select value={selectedContentSid} onChange={(event) => selectContentTemplate(event.target.value)}><option value="">Texte libre (envoi SMS standard)</option>{twilioTemplates.map((template) => <option value={template.sid} key={template.sid}>{template.name} · {template.sid}</option>)}</select></label>}
+            {selectedContentSid && <small>Pour personnaliser avec le prénom du destinataire, saisissez <code>{'{prenom}'}</code> dans la valeur d’une variable.</small>}
+            {selectedContentSid && Object.keys(contentVariables).map((key) => <label key={key}>Variable {key}<input required value={contentVariables[key] ?? ''} onChange={(event) => setContentVariables((current) => ({ ...current, [key]: event.target.value }))} placeholder={twilioTemplates.find((item) => item.sid === selectedContentSid)?.variables[key] ?? `Valeur ${key}`} /></label>)}
+            {templateMessage && <small role="status">{templateMessage}</small>}
+          </div>
           <label>Sender ID / numéro Twilio<input required maxLength={16} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} placeholder="+216… ou identifiant validé" /></label>
           <label>Audience<select value={audienceMode} onChange={(event) => setAudienceMode(event.target.value as 'list' | 'contacts')}><option value="list">Toute une liste</option><option value="contacts">Contacts choisis</option></select></label>
           {audienceMode === 'list' ? (

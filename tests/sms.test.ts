@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { isPermanentSmsSendError, isStop, smsSegments, verifyTwilioWebhook } from '../src/lib/sms';
+import { describe, expect, it, vi } from 'vitest';
+import { createSmsProvider, isPermanentSmsSendError, isStop, smsSegments, verifyTwilioWebhook } from '../src/lib/sms';
 
 describe('SMS compliance and provider utilities', () => {
   it('recognizes STOP with optional SMS suffix only', () => {
@@ -11,6 +11,22 @@ describe('SMS compliance and provider utilities', () => {
   it('classifies Twilio trial template errors as permanent instead of endlessly retrying', () => {
     expect(isPermanentSmsSendError(new Error('Invalid template name. Trial accounts can only use predefined SMS templates. (Twilio 572006)'))).toBe(true);
     expect(isPermanentSmsSendError(new Error('Twilio service temporarily unavailable'))).toBe(false);
+  });
+
+  it('sends a Twilio Content template by SID and variables instead of passing the SID as Body', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sid: 'SM123' }), { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const provider = createSmsProvider('twilio', { accountSid: 'AC-test', authToken: 'token' });
+      await provider.send('+21612345678', 'unused free text', '+17372508034', { contentSid: `HX${'a'.repeat(32)}`, contentVariables: { '1': 'Nour' } });
+      const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+      const params = new URLSearchParams(String(request.body));
+      expect(params.get('ContentSid')).toBe(`HX${'a'.repeat(32)}`);
+      expect(params.get('ContentVariables')).toBe(JSON.stringify({ '1': 'Nour' }));
+      expect(params.has('Body')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('estimates GSM and Unicode multipart segments', () => {

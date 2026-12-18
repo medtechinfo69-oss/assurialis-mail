@@ -529,6 +529,7 @@ async function sendCampaignBatch(job: CampaignJob) {
           fromEmail: chosenAccount.fromEmail,
           fromName: chosenAccount.fromName,
           replyTo: chosenAccount.replyTo,
+          providerPreset: chosenAccount.providerPreset,
         };
       } catch {
         await prisma.campaignDelivery.updateMany({ where: { id: candidate.id, status: 'SENDING' }, data: { status: 'PENDING', lockedAt: null } });

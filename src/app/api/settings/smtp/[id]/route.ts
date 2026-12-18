@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret, encryptSecret } from '@/lib/security';
+import { verifyTwilioEmailCredentials } from '@/lib/email/twilio-comms';
 import {
   formatSmtpError,
   smtpAccountUpdateSchema,
@@ -74,15 +75,22 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     }
     const now = new Date();
     try {
-      const check = await verifySmtpCredentials({
-        host: targetHost,
-        port: targetPort,
-        username: targetUser,
-        password: targetPassword,
-        timeoutMs: 10_000,
-      });
+      const targetPreset = data.providerPreset ?? existing.providerPreset;
+      if (targetPreset === 'twilio_email') {
+        const startedAt = Date.now();
+        await verifyTwilioEmailCredentials(targetUser, targetPassword);
+        latencyMs = Date.now() - startedAt;
+      } else {
+        const check = await verifySmtpCredentials({
+          host: targetHost,
+          port: targetPort,
+          username: targetUser,
+          password: targetPassword,
+          timeoutMs: 10_000,
+        });
+        latencyMs = check.latencyMs;
+      }
       verified = true;
-      latencyMs = check.latencyMs;
       updateData.isEnabled = true;
       updateData.lastTestedAt = now;
       updateData.lastTestError = null;

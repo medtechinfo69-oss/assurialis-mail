@@ -10,6 +10,7 @@ export type SmtpPresetKey =
   | 'mailtrap'
   | 'zeptomail'
   | 'ses'
+  | 'twilio_email'
   | 'sendgrid'
   | 'mailgun'
   | 'elastic'
@@ -26,7 +27,7 @@ export type SmtpPreset = {
   key: SmtpPresetKey;
   label: string;
   host: string;
-  port: 465 | 587 | 2525 | 25;
+  port: 465 | 587 | 2525 | 25 | 443;
   dailyLimit: number;
   note: string;
   isConsumer: boolean;
@@ -56,6 +57,21 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     passwordPlaceholder: 'Mot de passe généré dans SES → SMTP',
     badge: '50K+/J · TOP PRIX',
     category: 'volume',
+  },
+  {
+    key: 'twilio_email',
+    label: 'Twilio Comms Email API',
+    host: 'comms.twilio.com',
+    port: 443,
+    dailyLimit: 100,
+    usernameLabel: 'Twilio Account SID',
+    usernamePlaceholder: 'AC…',
+    passwordLabel: 'Twilio Auth Token',
+    passwordPlaceholder: 'Token enregistré chiffré',
+    note: 'Envoi e-mail via l’API HTTPS Twilio Comms. Utilisez un expéditeur autorisé dans Twilio. Le compte d’essai peut limiter les destinataires et le volume.',
+    isConsumer: false,
+    badge: 'API HTTPS',
+    category: 'free',
   },
   {
     key: 'mailgun',
@@ -364,6 +380,7 @@ const SMTP_PRESET_ENUM = z.enum([
   'mailtrap',
   'zeptomail',
   'ses',
+  'twilio_email',
   'sendgrid',
   'mailgun',
   'elastic',
@@ -381,7 +398,7 @@ export const smtpAccountCreateSchema = z.object({
   label: z.string().trim().min(2, 'Nom requis (min. 2 caractères).').max(100),
   providerPreset: SMTP_PRESET_ENUM.default('custom'),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.'),
-  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.'),
+  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25, 443].includes(p), 'Port autorisé : 465, 587, 2525, 25 ou 443 (API HTTPS).'),
   username: z.string().trim().min(1, 'Identifiant SMTP requis.').max(320),
   password: z.string().min(4, 'Mot de passe ou mot de passe d’application requis.').max(512),
   fromEmail: z.string().trim().toLowerCase().email('Adresse expéditeur invalide.').max(320),
@@ -397,7 +414,7 @@ export const smtpAccountUpdateSchema = z.object({
   label: z.string().trim().min(2).max(100).optional(),
   providerPreset: SMTP_PRESET_ENUM.optional(),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.').optional(),
-  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.').optional(),
+  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25, 443].includes(p), 'Port autorisé : 465, 587, 2525, 25 ou 443 (API HTTPS).').optional(),
   username: z.string().trim().min(1).max(320).optional(),
   password: z.string().max(512).optional(),
   fromEmail: z.string().trim().toLowerCase().email().max(320).optional(),
@@ -412,7 +429,7 @@ export const smtpAccountUpdateSchema = z.object({
 export const smtpVerifySchema = z.object({
   providerPreset: SMTP_PRESET_ENUM.optional(),
   host: z.string().trim().toLowerCase().refine(isSafeSmtpHost, 'Nom d’hôte SMTP invalide ou non autorisé.'),
-  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25].includes(p), 'Port SMTP autorisé : 465, 587, 2525 ou 25.'),
+  port: z.coerce.number().int().refine((p) => [465, 587, 2525, 25, 443].includes(p), 'Port autorisé : 465, 587, 2525, 25 ou 443 (API HTTPS).'),
   username: z.string().trim().min(1, 'Identifiant SMTP requis.').max(320),
   password: z.string().min(4, 'Mot de passe ou clé SMTP requis.').max(512),
 });

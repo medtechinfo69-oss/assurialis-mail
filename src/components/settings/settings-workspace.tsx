@@ -158,7 +158,7 @@ type AccountForm = {
   isEnabled: boolean;
 };
 
-const PROVIDER_META: Partial<Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }>> = {
+const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: string; helpUrl?: string; helpLabel?: string; steps?: string[] }> = {
   gmail: {
     short: 'G',
     color: '#c5221f',
@@ -260,6 +260,17 @@ const PROVIDER_META: Partial<Record<SmtpPresetKey, { short: string; color: strin
     helpLabel: 'Mot de passe d’application Workspace',
   },
   ovh: { short: 'OV', color: '#0B2A5B', bg: '#e8eef7', helpUrl: 'https://www.ovhcloud.com/fr/emails/', helpLabel: 'Console OVHcloud' },
+  twilio_email: {
+    short: 'TW',
+    color: '#e21f26',
+    bg: '#fff0f0',
+    helpLabel: 'Configurer Twilio Comms Email API',
+    steps: [
+      'Renseignez votre Account SID et le nouvel Auth Token Twilio dans les champs d’accès.',
+      'Utilisez une adresse expéditeur autorisée par Twilio dans la région de votre compte.',
+      'Le bouton « Tester » envoie un véritable e-mail de test à l’adresse indiquée.',
+    ],
+  },
   ses: {
     short: 'AS',
     color: '#b45309',
@@ -271,6 +282,12 @@ const PROVIDER_META: Partial<Record<SmtpPresetKey, { short: string; color: strin
       'Demandez la sortie du mode Sandbox (200/j) pour débloquer 50 000+ e-mails/jour.',
       'Optionnel : activez une IP dédiée standard ($24,95/mois) ou un plan avec IP gérées pour isoler votre réputation.',
     ],
+  },
+  sendgrid: {
+    short: 'SG',
+    color: '#64748b',
+    bg: '#f1f5f9',
+    helpLabel: 'Ancien fournisseur masqué dans les nouveaux expéditeurs',
   },
   mailgun: {
     short: 'MG',
@@ -991,7 +1008,7 @@ export function SettingsWorkspace() {
         <div>
           <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI & SÉCURITÉ</div>
           <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
-          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Twilio est disponible séparément pour l’envoi de SMS, pas d’e-mails.</p>
+          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Twilio Comms Email API est disponible pour les e-mails et Twilio Messaging pour les SMS.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
@@ -1163,12 +1180,13 @@ export function SettingsWorkspace() {
             <h3>Ajoutez vos boîtes d’envoi pour multiplier votre volume</h3>
             <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez Gmail, Mailjet (6 000/m gratuits) ou un relais haut volume : la rotation automatique répartira vos campagnes.</p>
             <div className="settings-provider-grid-sm">
-              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
+              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'twilio_email', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
                 const labelMap: Partial<Record<SmtpPresetKey, string>> = {
                   gmail: 'Gmail',
                   mailjet: 'Mailjet',
                   mailtrap: 'Mailtrap',
                   ses: 'Amazon SES',
+                  twilio_email: 'Twilio Email API',
                   mailgun: 'Mailgun EU',
                   smtp2go: 'SMTP2GO',
                   selfhosted: 'VPS Postal',
@@ -1943,6 +1961,7 @@ export function SettingsWorkspace() {
                             <option value={587}>587 (STARTTLS — SES, Mailjet, Mailgun)</option>
                             <option value={2525}>2525 (Alternative STARTTLS — Elastic, Mailgun)</option>
                             <option value={25}>25 (Relais VPS direct)</option>
+                            <option value={443}>443 (Twilio Comms Email API · HTTPS)</option>
                           </select>
                         </div>
                         {activePreset?.mirrorFromEmail && (

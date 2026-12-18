@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret } from '@/lib/security';
+import { sendTwilioCommsEmail } from '@/lib/email/twilio-comms';
 import { formatSmtpError, isSmtpAuthOrConnectError, sendTestSmtpEmail, toSafeSmtpAccount } from '@/lib/email/smtp-accounts';
 
 export const runtime = 'nodejs';
@@ -32,16 +33,29 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   const now = new Date();
   try {
-    await sendTestSmtpEmail({
-      host: account.host,
-      port: account.port,
-      username: account.username,
-      password,
-      fromEmail: account.fromEmail,
-      fromName: account.fromName,
-      replyTo: account.replyTo,
-      to,
-    });
+    if (account.providerPreset === 'twilio_email') {
+      await sendTwilioCommsEmail({
+        accountSid: account.username,
+        authToken: password,
+        fromEmail: account.fromEmail,
+        fromName: account.fromName,
+        to,
+        subject: 'Test Twilio Comms Email · Assurialis Mail',
+        text: 'Cet e-mail confirme que votre compte Twilio Comms Email peut envoyer depuis Assurialis Mail.',
+        html: '<p><strong>Test Twilio Comms Email réussi.</strong></p><p>Votre expéditeur peut envoyer des e-mails depuis Assurialis Mail.</p>',
+      });
+    } else {
+      await sendTestSmtpEmail({
+        host: account.host,
+        port: account.port,
+        username: account.username,
+        password,
+        fromEmail: account.fromEmail,
+        fromName: account.fromName,
+        replyTo: account.replyTo,
+        to,
+      });
+    }
     const updated = await prisma.smtpAccount.update({
       where: { id },
       data: { isEnabled: true, lastTestedAt: now, lastTestError: null },

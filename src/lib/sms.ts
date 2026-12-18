@@ -3,7 +3,7 @@ import { decryptSecret } from '@/lib/security';
 
 export type SmsStatus = 'queued' | 'sent' | 'delivered' | 'failed' | 'undelivered';
 export interface SmsProvider {
-  send(to: string, body: string, senderId: string): Promise<{ id: string }>;
+  send(to: string, body: string, senderId: string, template?: { contentSid: string; contentVariables?: Record<string, string> }): Promise<{ id: string }>;
   getStatus(id: string): Promise<SmsStatus>;
   parseWebhook(body: unknown): { id?: string; status: SmsStatus; phone?: string };
 }
@@ -31,11 +31,19 @@ export function isPermanentSmsSendError(error: unknown) {
 
 export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', credentials: Record<string, string> = {}): SmsProvider {
   return {
-    async send(to, body, senderId) {
+    async send(to, body, senderId, template) {
       if (kind === 'twilio') {
         const sid = credentials.accountSid ?? process.env.TWILIO_ACCOUNT_SID, token = credentials.authToken ?? process.env.TWILIO_AUTH_TOKEN;
         if (!sid || !token) throw new Error('Twilio credentials are not configured.');
-        const data = new URLSearchParams({ To: to, From: senderId, Body: body });
+        const data = new URLSearchParams({ To: to, From: senderId });
+        if (template?.contentSid) {
+          data.set('ContentSid', template.contentSid);
+          if (template.contentVariables && Object.keys(template.contentVariables).length) {
+            data.set('ContentVariables', JSON.stringify(template.contentVariables));
+          }
+        } else {
+          data.set('Body', body);
+        }
         if (process.env.APP_URL) data.set('StatusCallback', new URL('/api/webhooks/sms', process.env.APP_URL).toString());
         const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, { method: 'POST', headers: { authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' }, body: data });
         const j = await r.json() as { sid?: string; message?: string; code?: number | string };
