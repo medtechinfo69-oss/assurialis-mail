@@ -28,7 +28,7 @@
     },
     "sms-dispatch": {
       "path": "/api/cron/sms-dispatch",
-      "schedule": "*/5 * * * *",
+      "schedule": "*/15 * * * *",
       "requestMethod": "GET"
     }
   }
