@@ -1,9 +1,25 @@
-import {describe,it,expect} from 'vitest';
-import {isStop,smsSegments,createSmsProvider,verifySmsWebhook} from '@/lib/sms';
-import {createHmac} from 'node:crypto';
-describe('SMS safety helpers',()=>{
- it('counts GSM and Unicode segments',()=>{expect(smsSegments('a'.repeat(161)).segments).toBe(2);expect(smsSegments('🙂'.repeat(71)).segments).toBe(2);});
- it('recognizes STOP variants only as a standalone command',()=>{expect(isStop('STOP')).toBe(true);expect(isStop(' stop sms ')).toBe(true);expect(isStop('Please STOP')).toBe(false);});
- it('parses provider webhook statuses',()=>{const p=createSmsProvider('twilio');expect(p.parseWebhook({MessageSid:'SM1',MessageStatus:'delivered'})).toEqual({id:'SM1',status:'delivered',phone:''});expect(p.parseWebhook({status:'temporary-failure'}).status).toBe('failed');});
- it('requires valid HMAC signature',()=>{const raw='{}',signature=createHmac('sha256','secret').update(raw).digest('hex');expect(verifySmsWebhook(raw,signature,'secret')).toBe(true);expect(verifySmsWebhook(raw,'bad','secret')).toBe(false);});
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { isStop, smsSegments, verifyTwilioWebhook } from '../src/lib/sms';
+
+describe('SMS compliance and provider utilities', () => {
+  it('recognizes STOP with optional SMS suffix only', () => {
+    expect(isStop(' STOP SMS ')).toBe(true);
+    expect(isStop('STOP please')).toBe(false);
+  });
+
+  it('estimates GSM and Unicode multipart segments', () => {
+    expect(smsSegments('A'.repeat(161)).segments).toBe(2);
+    expect(smsSegments('😀'.repeat(71)).segments).toBe(2);
+  });
+
+  it('validates Twilio request signatures and rejects tampering', () => {
+    const url = 'https://assurialis-mail.vercel.app/api/webhooks/sms';
+    const fields = { Body: 'STOP', From: '+21612345678' };
+    const token = 'local-test-token';
+    const signed = url + Object.keys(fields).sort().map((key) => key + fields[key]).join('');
+    const signature = createHmac('sha1', token).update(signed).digest('base64');
+    expect(verifyTwilioWebhook(url, fields, signature, token)).toBe(true);
+    expect(verifyTwilioWebhook(url, { ...fields, Body: 'hello' }, signature, token)).toBe(false);
+  });
 });

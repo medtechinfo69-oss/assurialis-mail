@@ -29,6 +29,7 @@ export default function SmsPage() {
   const [twilioToken, setTwilioToken] = useState('');
   const [providerReady, setProviderReady] = useState(false);
   const [providerMessage, setProviderMessage] = useState('');
+  const [savingProvider, setSavingProvider] = useState(false);
 
   useEffect(() => {
     fetch('/api/sms/campaigns')
@@ -78,42 +79,46 @@ export default function SmsPage() {
   }
 
   async function saveTwilio(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setProviderMessage('');
+    event.preventDefault(); setProviderMessage(''); setSavingProvider(true);
     try {
       const response = await fetch('/api/settings/providers', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel: 'sms', provider: 'twilio', isDefault: true, credentials: JSON.stringify({ accountSid: twilioSid.trim(), authToken: twilioToken }) }) });
       if (!response.ok) throw new Error('Impossible d’enregistrer la configuration Twilio.');
-      setProviderReady(true); setTwilioSid(''); setTwilioToken(''); setProviderMessage('Configuration Twilio enregistrée de façon chiffrée.');
+      setProviderReady(true); setTwilioSid(''); setTwilioToken(''); setProviderMessage('Identifiants enregistrés de façon chiffrée. Configurez ensuite l’URL du webhook Twilio indiquée ci-dessous.');
     } catch (cause) { setProviderMessage(cause instanceof Error ? cause.message : 'Erreur de configuration.'); }
+    finally { setSavingProvider(false); }
   }
 
   return (
-    <section className="workspace-page">
-      <header className="page-header">
-        <div><p className="eyebrow">MESSAGERIE</p><h1>Campagnes SMS</h1><p>SMS avec consentement, suivi et désinscription STOP.</p></div>
+    <section className="sms-page">
+      <header className="page-heading sms-page-heading">
+        <div><p className="eyebrow">MESSAGERIE · SMS</p><h1>Campagnes SMS</h1><p>Envoyez uniquement aux contacts consentants, suivez la livraison et respectez STOP.</p></div>
+        <span className={`sms-provider-pill ${providerReady ? 'is-ready' : 'is-pending'}`}><i />{providerReady ? 'Twilio configuré' : 'Configuration requise'}</span>
       </header>
-      <form className="panel" onSubmit={saveTwilio} style={{ marginBottom: 20 }}>
-        <h2>Configuration du fournisseur SMS</h2>
-        <p>{providerReady ? 'Twilio est configuré. Enregistrez à nouveau pour remplacer les identifiants.' : 'Configurez Twilio pour activer l’envoi. Les identifiants sont chiffrés avant stockage.'}</p>
-        <label>Account SID<input required autoComplete="off" value={twilioSid} onChange={(event) => setTwilioSid(event.target.value)} placeholder="AC…" /></label>
-        <label>Auth Token<input required type="password" autoComplete="new-password" value={twilioToken} onChange={(event) => setTwilioToken(event.target.value)} /></label>
-        <button type="submit">Enregistrer Twilio</button>
-        {providerMessage && <p role="status">{providerMessage}</p>}
+      <form className="card-surface sms-provider-card" onSubmit={saveTwilio}>
+        <div className="sms-section-heading"><div><span className="sms-card-eyebrow">FOURNISSEUR</span><h2>Connecter Twilio</h2><p>Les identifiants sont chiffrés avant stockage. Ils ne seront jamais renvoyés au navigateur.</p></div><span className="sms-provider-logo">T</span></div>
+        <div className="sms-provider-fields">
+          <label>Account SID<input required autoComplete="off" value={twilioSid} onChange={(event) => setTwilioSid(event.target.value)} placeholder="AC…" /></label>
+          <label>Auth Token<input required type="password" autoComplete="new-password" value={twilioToken} onChange={(event) => setTwilioToken(event.target.value)} placeholder={providerReady ? 'Saisi uniquement pour remplacer le secret' : 'Votre secret Twilio'} /></label>
+          <button className="button-primary" type="submit" disabled={savingProvider}>{savingProvider ? 'Enregistrement…' : providerReady ? 'Mettre à jour Twilio' : 'Enregistrer Twilio'}</button>
+        </div>
+        {providerMessage && <p className="sms-feedback" role="status">{providerMessage}</p>}
+        <p className="sms-webhook-note"><strong>Webhook de statut / STOP</strong><code>{typeof window !== 'undefined' ? `${window.location.origin}/api/webhooks/sms` : '/api/webhooks/sms'}</code><span>Renseignez cette URL dans Twilio. Les requêtes Twilio sont validées avec la signature et l’Auth Token.</span></p>
       </form>
-      <div className="workspace-grid">
-        <form className="panel" onSubmit={submit}>
-          <h2>Nouvelle campagne</h2>
+      <div className="sms-layout">
+        <form className="card-surface sms-campaign-card" onSubmit={submit}>
+          <div className="sms-section-heading"><div><span className="sms-card-eyebrow">CAMPAGNE</span><h2>Nouvelle campagne</h2></div></div>
           <label>Nom<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
           <label>Message<textarea required maxLength={1900} value={form.message} onChange={(event) => { setForm({ ...form, message: event.target.value }); count(`${event.target.value}\nSTOP SMS`); }} placeholder="Bonjour {prenom}, votre contrat…" /></label>
           <small>{estimate.encoding} · {estimate.segments} segment(s) estimé(s) · STOP SMS ajouté automatiquement</small>
-          <label>Sender ID<input required maxLength={11} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} /></label>
+          <label>Sender ID / numéro Twilio<input required maxLength={16} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} placeholder="+216… ou identifiant validé" /></label>
           <label>Liste<select required value={form.listId} onChange={(event) => setForm({ ...form, listId: event.target.value })}><option value="">Choisir une liste</option>{lists.map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
           <label>Programmer (UTC, facultatif)<input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></label>
-          <button disabled={busy}>{busy ? 'Enregistrement…' : 'Créer la campagne'}</button>
-          {error && <p role="status">{error}</p>}
+          <button className="button-primary sms-create-button" disabled={busy || !providerReady}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez Twilio pour continuer' : 'Créer la campagne'}</button>
+          {error && <p className="sms-feedback" role="status">{error}</p>}
         </form>
-        <div className="panel">
-          <h2>Campagnes récentes</h2>
-          {data.length ? data.map((campaign) => <article key={campaign.id}><strong>{campaign.name}</strong><p>{campaign.status} · {campaign._count?.messages ?? 0} messages · delivered {campaign.stats?.delivered ?? 0} · failed {campaign.stats?.failed ?? 0}</p></article>) : <p>Aucune campagne SMS.</p>}
+        <div className="card-surface sms-campaign-list-card">
+          <div className="sms-section-heading"><div><span className="sms-card-eyebrow">ACTIVITÉ</span><h2>Campagnes récentes</h2></div></div>
+          {data.length ? <div className="sms-campaign-list">{data.map((campaign) => <article className="sms-campaign-row" key={campaign.id}><span className="sms-campaign-icon">SMS</span><div><strong>{campaign.name}</strong><p><span className={`sms-status status-${campaign.status.toLowerCase()}`}>{campaign.status}</span><span>{campaign._count?.messages ?? 0} messages</span><span>{campaign.stats?.delivered ?? 0} remis</span><span>{campaign.stats?.failed ?? 0} échoués</span></p></div></article>)}</div> : <div className="sms-empty"><span>SMS</span><strong>Aucune campagne pour le moment</strong><p>Créez une campagne après avoir configuré Twilio et validé le consentement de vos contacts.</p></div>}
         </div>
       </div>
     </section>

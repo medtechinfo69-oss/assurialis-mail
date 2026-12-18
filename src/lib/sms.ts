@@ -1,5 +1,4 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { prisma } from '@/lib/prisma';
 import { decryptSecret } from '@/lib/security';
 
 export type SmsStatus = 'queued' | 'sent' | 'delivered' | 'failed' | 'undelivered';
@@ -16,6 +15,7 @@ const mapStatus = (value: string): SmsStatus => {
   return 'failed';
 };
 export async function getConfiguredSmsProvider() {
+  const { prisma } = await import('@/lib/prisma');
   const row = await prisma.providerConfig.findFirst({ where: { channel: 'sms', isDefault: true } });
   if (row?.encryptedCredentials) {
     const credentials = JSON.parse(decryptSecret(row.encryptedCredentials)) as Record<string, string>;
@@ -31,6 +31,7 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
         const sid = credentials.accountSid ?? process.env.TWILIO_ACCOUNT_SID, token = credentials.authToken ?? process.env.TWILIO_AUTH_TOKEN;
         if (!sid || !token) throw new Error('Twilio credentials are not configured.');
         const data = new URLSearchParams({ To: to, From: senderId, Body: body });
+        if (process.env.APP_URL) data.set('StatusCallback', new URL('/api/webhooks/sms', process.env.APP_URL).toString());
         const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, { method: 'POST', headers: { authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' }, body: data });
         const j = await r.json() as { sid?: string; message?: string };
         if (!r.ok || !j.sid) throw new Error(j.message ?? 'Twilio send failed.');
@@ -61,6 +62,14 @@ export function smsSegments(text: string) {
   const single = gsm7 ? 160 : 70, multi = gsm7 ? 153 : 67;
   return { encoding: gsm7 ? 'GSM-7' : 'Unicode', characters: [...text].length, segments: units <= single ? 1 : Math.ceil(units / multi) };
 }
+export function verifyTwilioWebhook(url: string, fields: Record<string, string>, signature: string | null, authToken: string) {
+  if (!signature || !authToken) return false;
+  const payload = url + Object.keys(fields).sort().map((key) => key + fields[key]).join('');
+  const expected = createHmac('sha1', authToken).update(payload).digest('base64');
+  const a = Buffer.from(expected), b = Buffer.from(signature);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export function verifySmsWebhook(raw: string, signature: string | null, secret = process.env.SMS_WEBHOOK_SECRET) {
   if (!secret || !signature) return false;
   const expected = createHmac('sha256', secret).update(raw).digest('hex');
