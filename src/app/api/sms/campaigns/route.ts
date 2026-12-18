@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
  const user=await requireUser(); if(!user)return unauthorized();
  const campaigns=await prisma.smsCampaign.findMany({orderBy:{createdAt:'desc'},include:{_count:{select:{messages:true}},messages:{select:{status:true}}}}).catch(()=>[]);
- return NextResponse.json({campaigns:campaigns.map(c=>({...c,stats:c.messages.reduce((a,m)=>({...a,[m.status]:(a[m.status]??0)+1}),{}),messages:undefined}))});
+ return NextResponse.json({campaigns:campaigns.map(c=>({...c,stats:c.messages.reduce<Record<string,number>>((a,m)=>({...a,[m.status]:(a[m.status]??0)+1}),{}),messages:undefined}))});
 }
 export async function POST(req:NextRequest) {
  const user=await requireUser(); if(!user)return unauthorized();
