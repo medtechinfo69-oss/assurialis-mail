@@ -413,17 +413,17 @@ describe('multi-sender SMTP accounts', () => {
 
     // Every non-custom preset must have a valid safe host, supported port, and literal usernames where required.
     for (const p of SMTP_PRESETS) {
-      expect([25, 465, 587, 2525]).toContain(p.port);
+      expect([25, 443, 465, 587, 2525]).toContain(p.port);
       if (p.host) expect(isSafeSmtpHost(p.host)).toBe(true);
     }
-    expect(SMTP_PRESETS.find((p) => p.key === 'sendgrid')?.defaultUsername).toBe('apikey');
+    expect(SMTP_PRESETS.find((p) => p.key === 'twilio_email')?.host).toBe('comms.twilio.com');
     expect(SMTP_PRESETS.find((p) => p.key === 'resend')?.defaultUsername).toBe('resend');
     expect(SMTP_PRESETS.find((p) => p.key === 'mailtrap')?.defaultUsername).toBe('api');
     expect(SMTP_PRESETS.find((p) => p.key === 'zeptomail')?.defaultUsername).toBe('emailapikey');
 
     // Verify schema rejects SSRF targets and accepts valid SMTP probes.
     expect(smtpVerifySchema.safeParse({ host: '127.0.0.1', port: 587, username: 'u', password: 'secret' }).success).toBe(false);
-    expect(smtpVerifySchema.safeParse({ host: 'smtp.sendgrid.net', port: 587, username: 'apikey', password: 'SG.samplekey' }).success).toBe(true);
+    expect(smtpVerifySchema.safeParse({ providerPreset: 'twilio_email', host: 'comms.twilio.com', port: 443, username: 'AC123', password: 'rotated-token' }).success).toBe(true);
 
     // Translate emailjs numeric SMTPErrorStates and authorization.failed cleanly.
     expect(formatSmtpError(Object.assign(new Error('authorization.failed'), { code: 3 }))).toContain('Authentification SMTP refusée');

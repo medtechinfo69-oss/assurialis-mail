@@ -283,12 +283,6 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
       'Optionnel : activez une IP dédiée standard ($24,95/mois) ou un plan avec IP gérées pour isoler votre réputation.',
     ],
   },
-  sendgrid: {
-    short: 'SG',
-    color: '#64748b',
-    bg: '#f1f5f9',
-    helpLabel: 'Ancien fournisseur masqué dans les nouveaux expéditeurs',
-  },
   mailgun: {
     short: 'MG',
     color: '#c0262b',

@@ -155,7 +155,9 @@ export async function POST(request: NextRequest) {
           if (permanent) await prisma.smsCampaign.update({ where: { id: campaign.id }, data: { failedCount: { increment: 1 } } });
           immediateFailures += 1;
           immediateErrors.push(permanent && isPermanentSmsSendError(error)
-            ? `${errorMessage}. Upgrade your Twilio trial account to send custom SMS text; trial templates cannot deliver this campaign message.`
+            ? campaign.contentSid
+              ? `${errorMessage}. Twilio did not accept this Content SID for the trial account. Choose a predefined SMS template exposed by Twilio Content API, or use a Twilio account that permits custom messages.`
+              : `${errorMessage}. This campaign is sending custom SMS text. Select a predefined Twilio Content template or use an account that permits custom messages.`
             : errorMessage.slice(0, 300));
         }
       }

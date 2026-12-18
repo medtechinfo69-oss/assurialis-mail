@@ -11,7 +11,6 @@ export type SmtpPresetKey =
   | 'zeptomail'
   | 'ses'
   | 'twilio_email'
-  | 'sendgrid'
   | 'mailgun'
   | 'elastic'
   | 'smtp2go'
@@ -381,7 +380,6 @@ const SMTP_PRESET_ENUM = z.enum([
   'zeptomail',
   'ses',
   'twilio_email',
-  'sendgrid',
   'mailgun',
   'elastic',
   'smtp2go',
