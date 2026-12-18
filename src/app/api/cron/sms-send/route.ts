@@ -1,6 +1,6 @@
 import { NextRequest,NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { createSmsProvider, getConfiguredSmsProvider } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider, isPermanentSmsSendError } from '@/lib/sms';
 export const runtime='nodejs';export const maxDuration=60;
 export async function GET(req:NextRequest){
  const auth=req.headers.get('authorization');if(!process.env.CRON_SECRET||auth!==`Bearer ${process.env.CRON_SECRET}`)return NextResponse.json({error:'Unauthorized'},{status:401});
@@ -11,7 +11,7 @@ export async function GET(req:NextRequest){
   const rows=await prisma.smsMessage.findMany({where:{campaignId:campaign.id,status:'QUEUED',attempts:{lt:4}},take:20,orderBy:{createdAt:'asc'}});
   for(const row of rows){const lock=await prisma.smsMessage.updateMany({where:{id:row.id,status:'QUEUED',attempts:row.attempts},data:{status:'PROCESSING',attempts:{increment:1}}});if(!lock.count)continue;
    try{const consent=await prisma.contact.findUnique({where:{id:row.contactId},select:{consentAt:true,consentSource:true,consentTextVersion:true}});if(!consent?.consentAt||!consent.consentSource||!consent.consentTextVersion){await prisma.smsMessage.update({where:{id:row.id},data:{status:'SUPPRESSED',lastError:'Consent evidence missing at send time'}});continue;}if(await prisma.suppressionEntry.findFirst({where:{channel:'SMS',address:row.phone}})){await prisma.smsMessage.update({where:{id:row.id},data:{status:'UNDELIVERED',lastError:'Suppressed'}});continue;}const result=await provider.send(row.phone,row.body,campaign.senderId);await prisma.smsMessage.update({where:{id:row.id},data:{status:'SENT',provider:configured.kind,providerId:result.id,sentAt:new Date()}});await prisma.smsCampaign.update({where:{id:campaign.id},data:{sentCount:{increment:1}}});await prisma.activityLog.create({data:{actor:'sms-queue',action:'sms.sent',entity:'SmsMessage',entityId:row.id,metadata:{provider:configured.kind}}});sent++;
-   }catch(e){const attempts=row.attempts+1;await prisma.smsMessage.update({where:{id:row.id},data:{status:attempts<4?'QUEUED':'FAILED',lastError:e instanceof Error?e.message.slice(0,480):'Provider error'}});failed++;}
+   }catch(e){const attempts=row.attempts+1;const permanent=isPermanentSmsSendError(e);const messageError=e instanceof Error?e.message.slice(0,480):'Provider error';await prisma.smsMessage.update({where:{id:row.id},data:{status:permanent||attempts>=4?'FAILED':'QUEUED',lastError:messageError}});if(permanent||attempts>=4)await prisma.smsCampaign.update({where:{id:campaign.id},data:{failedCount:{increment:1}}});failed++;}
   }
   const pending=await prisma.smsMessage.count({where:{campaignId:campaign.id,status:{in:['QUEUED','PROCESSING']}}});if(!pending)await prisma.smsCampaign.update({where:{id:campaign.id},data:{status:'COMPLETED'}});
  }

@@ -1,11 +1,16 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { isStop, smsSegments, verifyTwilioWebhook } from '../src/lib/sms';
+import { isPermanentSmsSendError, isStop, smsSegments, verifyTwilioWebhook } from '../src/lib/sms';
 
 describe('SMS compliance and provider utilities', () => {
   it('recognizes STOP with optional SMS suffix only', () => {
     expect(isStop(' STOP SMS ')).toBe(true);
     expect(isStop('STOP please')).toBe(false);
+  });
+
+  it('classifies Twilio trial template errors as permanent instead of endlessly retrying', () => {
+    expect(isPermanentSmsSendError(new Error('Invalid template name. Trial accounts can only use predefined SMS templates. (Twilio 572006)'))).toBe(true);
+    expect(isPermanentSmsSendError(new Error('Twilio service temporarily unavailable'))).toBe(false);
   });
 
   it('estimates GSM and Unicode multipart segments', () => {

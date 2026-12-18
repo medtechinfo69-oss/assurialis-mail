@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
-import { createSmsProvider, getConfiguredSmsProvider, smsSegments } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider, isPermanentSmsSendError, smsSegments } from '@/lib/sms';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -134,24 +134,32 @@ export async function POST(request: NextRequest) {
           await prisma.smsCampaign.update({ where: { id: campaign.id }, data: { sentCount: { increment: 1 }, status: 'SENDING' } });
           sentImmediately += 1;
         } catch (error) {
+          const errorMessage = error instanceof Error ? error.message.slice(0, 480) : 'Provider error';
+          const permanent = isPermanentSmsSendError(error);
           await prisma.smsMessage.update({
             where: { id: message.id },
-            data: { status: 'QUEUED', lastError: error instanceof Error ? error.message.slice(0, 480) : 'Provider error' },
+            data: { status: permanent ? 'FAILED' : 'QUEUED', lastError: errorMessage },
           });
+          if (permanent) await prisma.smsCampaign.update({ where: { id: campaign.id }, data: { failedCount: { increment: 1 } } });
           immediateFailures += 1;
-          immediateErrors.push(error instanceof Error ? error.message.slice(0, 300) : 'Twilio send failed.');
+          immediateErrors.push(permanent && isPermanentSmsSendError(error)
+            ? `${errorMessage}. Upgrade your Twilio trial account to send custom SMS text; trial templates cannot deliver this campaign message.`
+            : errorMessage.slice(0, 300));
         }
       }
     }
 
+    const pending = await prisma.smsMessage.count({ where: { campaignId: campaign.id, status: { in: ['QUEUED', 'PROCESSING'] } } });
+    const finalStatus = pending > 0 ? 'SENDING' : sentImmediately > 0 ? 'COMPLETED' : 'FAILED';
+    await prisma.smsCampaign.update({ where: { id: campaign.id }, data: { status: finalStatus } });
     await prisma.activityLog.create({
       data: { actor: user.email, action: 'sms.campaign.created', entity: 'SmsCampaign', entityId: campaign.id, metadata: { queued: rows.length, sentImmediately, immediateFailures, audience: parsed.data.listId ? 'list' : 'selected_contacts' } },
     });
     return NextResponse.json({
-      campaign: { ...campaign, status: sentImmediately ? 'SENDING' : campaign.status },
+      campaign: { ...campaign, status: finalStatus },
       queued: rows.length,
       sentImmediately,
-      pending: Math.max(0, rows.length - sentImmediately),
+      pending,
       immediateFailures,
       immediateErrors,
       skippedWithoutPhone: missingPhone,

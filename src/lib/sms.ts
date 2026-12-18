@@ -24,6 +24,11 @@ export async function getConfiguredSmsProvider() {
   return { kind: process.env.SMS_PROVIDER ?? 'generic', credentials: {} as Record<string, string> };
 }
 
+export function isPermanentSmsSendError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /572006|Invalid template name|Trial accounts can only use predefined SMS templates/i.test(message);
+}
+
 export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', credentials: Record<string, string> = {}): SmsProvider {
   return {
     async send(to, body, senderId) {
@@ -33,8 +38,8 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
         const data = new URLSearchParams({ To: to, From: senderId, Body: body });
         if (process.env.APP_URL) data.set('StatusCallback', new URL('/api/webhooks/sms', process.env.APP_URL).toString());
         const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, { method: 'POST', headers: { authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' }, body: data });
-        const j = await r.json() as { sid?: string; message?: string };
-        if (!r.ok || !j.sid) throw new Error(j.message ?? 'Twilio send failed.');
+        const j = await r.json() as { sid?: string; message?: string; code?: number | string };
+        if (!r.ok || !j.sid) throw new Error(`${j.message ?? 'Twilio send failed.'}${j.code ? ` (Twilio ${j.code})` : ''}`);
         return { id: j.sid };
       }
       if (kind === 'vonage') {
