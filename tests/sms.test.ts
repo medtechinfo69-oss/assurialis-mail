@@ -1,13 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSmsProvider, isPermanentSmsSendError, isStop, smsSegments } from '../src/lib/sms';
+import { createSmsProvider, isPermanentSmsSendError, isStop, isValidSmsToSenderId, normalizeSmsToSenderId, smsSegments } from '../src/lib/sms';
 
 describe('SMS utilities', () => {
+  it('validates SMS.to sender IDs against the provider format', () => {
+    expect(isValidSmsToSenderId('Assurialis')).toBe(true);
+    expect(isValidSmsToSenderId('Brand 1')).toBe(true);
+    expect(normalizeSmsToSenderId('+21612345678')).toBe('21612345678');
+    expect(isValidSmsToSenderId('+21612345678')).toBe(true);
+    expect(isValidSmsToSenderId('Brand-Name')).toBe(false);
+    expect(isValidSmsToSenderId('A'.repeat(12))).toBe(false);
+  });
+
   it('recognizes STOP with optional SMS suffix only', () => {
     expect(isStop(' STOP SMS ')).toBe(true);
     expect(isStop('STOP please')).toBe(false);
   });
   it('classifies permanent provider configuration/credit errors', () => {
     expect(isPermanentSmsSendError(new Error('Invalid sender'))).toBe(true);
+    expect(isPermanentSmsSendError(new Error('Sender ID can only contain alphanumeric characters and spaces.'))).toBe(true);
     expect(isPermanentSmsSendError(new Error('temporarily unavailable'))).toBe(false);
   });
   it('sends SMS.to SMS through its JSON API with bearer authentication', async () => {

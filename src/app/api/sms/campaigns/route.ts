@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
-import { createSmsProvider, getConfiguredSmsProvider, isPermanentSmsSendError, smsSegments } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider, isPermanentSmsSendError, isValidSmsToSenderId, normalizeSmsToSenderId, smsSegments } from '@/lib/sms';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -32,7 +32,7 @@ export async function GET() {
 const campaignInput = z.object({
   name: z.string().trim().min(1).max(160),
   message: z.string().trim().max(1900).default(''),
-  senderId: z.string().trim().regex(/^(?:\+[1-9]\d{7,14}|[A-Za-z0-9]{1,11})$/),
+  senderId: z.string().trim().transform(normalizeSmsToSenderId).refine(isValidSmsToSenderId),
   listId: z.string().min(1).optional(),
   contactIds: z.array(z.string().min(1)).max(1000).optional(),
 }).refine((data) => Boolean(data.listId) !== Boolean(data.contactIds?.length), {
@@ -43,7 +43,12 @@ export async function POST(request: NextRequest) {
   const user = await requireUser();
   if (!user) return unauthorized();
   const parsed = campaignInput.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Nom, texte, sender ID ou audience invalide.' }, { status: 422 });
+  if (!parsed.success) {
+    const senderIdInvalid = parsed.error.issues.some((issue) => issue.path.includes('senderId'));
+    return NextResponse.json({ error: senderIdInvalid
+      ? 'Sender ID SMS.to invalide : utilisez uniquement des lettres, chiffres et espaces (1 à 11 caractères). Un + initial est retiré automatiquement; les autres signes ne sont pas acceptés.'
+      : 'Nom, texte, sender ID ou audience invalide.' }, { status: 422 });
+  }
 
   try {
     const contacts = parsed.data.listId

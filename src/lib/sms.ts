@@ -24,9 +24,17 @@ export async function getConfiguredSmsProvider() {
   return { kind: process.env.SMS_PROVIDER ?? 'sms_to', credentials: {} as Record<string, string> };
 }
 
+export function normalizeSmsToSenderId(value: string) {
+  return value.trim().replace(/^\+/, '');
+}
+
+export function isValidSmsToSenderId(value: string) {
+  return /^[A-Za-z0-9 ]{1,11}$/.test(normalizeSmsToSenderId(value));
+}
+
 export function isPermanentSmsSendError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error ?? '');
-  return /invalid|not authorized|insufficient credit|invalid sender|bad callback url|unauthorized|authentication/i.test(message);
+  return /invalid|not authorized|insufficient credit|invalid sender|bad callback url|unauthorized|authentication|sender id.*(alphanumeric|characters)/i.test(message);
 }
 
 
@@ -34,12 +42,13 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
   return {
     async send(to, body, senderId) {
       if (kind === 'sms_to') {
+        if (!isValidSmsToSenderId(senderId)) throw new Error('Sender ID SMS.to invalide : utilisez uniquement des lettres, chiffres et espaces (1 à 11 caractères) et un Sender ID autorisé.');
         const apiKey = credentials.apiKey ?? process.env.SMS_TO_API_KEY;
         if (!apiKey) throw new Error('Clé API SMS.to non configurée.');
         const response = await fetch('https://api.sms.to/sms/send', {
           method: 'POST',
           headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify({ sender_id: senderId, to, message: body }),
+          body: JSON.stringify({ sender_id: normalizeSmsToSenderId(senderId), to, message: body }),
           signal: AbortSignal.timeout(20_000),
         });
         const result = await response.json().catch(() => ({})) as Record<string, unknown> & { message?: string; success?: boolean | string; data?: Record<string, unknown> };
