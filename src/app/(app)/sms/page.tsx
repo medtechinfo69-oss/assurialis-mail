@@ -155,7 +155,7 @@ export default function SmsPage() {
           <button className="button-primary" type="submit" disabled={savingProvider}>{savingProvider ? 'Enregistrement…' : 'Enregistrer Vonage'}</button>
         </div>
         {providerMessage && <p className="sms-feedback" role="status">{providerMessage}</p>}
-        <p className="sms-webhook-note"><strong>Configuration Vonage</strong><span>Utilisez un numéro ou Sender ID autorisé pour le pays destinataire. Le tableau de bord Vonage détermine les crédits d’essai, les destinataires vérifiés et les tarifs applicables. Configurez le webhook de statut selon votre compte Vonage.</span></p>
+        <p className="sms-webhook-note"><strong>Configuration Vonage</strong><span>Utilisez un numéro ou Sender ID autorisé pour le pays destinataire. Les crédits d’essai, destinataires vérifiés et tarifs dépendent de votre compte Vonage. L’application joint un callback de statut aux envois; l’URL publique APP_URL doit être correcte.</span></p>
       </form>
       <div className="sms-layout">
         <form className="card-surface sms-campaign-card" onSubmit={submit}>

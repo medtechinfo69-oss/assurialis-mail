@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSmsProvider, isPermanentSmsSendError, isStop, smsSegments } from '../src/lib/sms';
+import { createSmsProvider, isPermanentSmsSendError, isStop, smsSegments, verifyVonageWebhookToken } from '../src/lib/sms';
 
 describe('SMS utilities', () => {
   it('recognizes STOP with optional SMS suffix only', () => {
@@ -20,6 +20,30 @@ describe('SMS utilities', () => {
       expect(JSON.parse(String(request.body))).toMatchObject({ api_key: 'key', api_secret: 'secret', to: '21612345678', text: 'hello', from: 'Assurialis' });
     } finally { vi.unstubAllGlobals(); }
   });
+  it('adds an authenticated status callback URL to Vonage send requests when APP_URL is set', async () => {
+    const oldAppUrl = process.env.APP_URL;
+    process.env.APP_URL = 'https://app.example.test';
+    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ messages: [{ 'message-id': 'v-2', status: '0' }] }), { status: 200 }));
+    vi.stubGlobal('fetch', mock);
+    try {
+      await createSmsProvider('vonage', { apiKey: 'key', apiSecret: 'secret' }).send('+21612345678', 'hello', 'Brand');
+      const request = mock.mock.calls[0]?.[1] as RequestInit;
+      const payload = JSON.parse(String(request.body)) as { callback: string };
+      const callback = new URL(payload.callback);
+      expect(callback.origin + callback.pathname).toBe('https://app.example.test/api/webhooks/sms');
+      expect(verifyVonageWebhookToken(callback.searchParams.get('token'), 'secret')).toBe(true);
+      expect(verifyVonageWebhookToken(callback.searchParams.get('token'), 'wrong-secret')).toBe(false);
+    } finally {
+      if (oldAppUrl === undefined) delete process.env.APP_URL; else process.env.APP_URL = oldAppUrl;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('parses native Vonage delivery receipt fields', () => {
+    const parsed = createSmsProvider('vonage').parseWebhook({ messageId: 'receipt-1', status: 'delivered', msisdn: '21612345678' });
+    expect(parsed).toEqual({ id: 'receipt-1', status: 'delivered', phone: '21612345678' });
+  });
+
   it('estimates GSM and Unicode multipart segments', () => {
     expect(smsSegments('A'.repeat(161)).segments).toBe(2);
     expect(smsSegments('😀'.repeat(71)).segments).toBe(2);

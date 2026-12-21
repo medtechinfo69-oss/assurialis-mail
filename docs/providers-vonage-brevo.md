@@ -24,6 +24,6 @@ Après avoir confirmé que votre compte dispose d'au moins 10 unités SMS/crédi
 ## Variables et diagnostic
 
 - Gardez les clés dans les formulaires protégés; ne les placez jamais dans le code client, une URL, un dépôt ou un journal.
-- Configurez `SMS_WEBHOOK_SECRET` si vous utilisez le endpoint de webhook générique `/api/webhooks/sms`; les callbacks doivent porter une signature HMAC SHA-256 dans `x-sms-signature`. La configuration entrante des callbacks côté Vonage doit correspondre à cette intégration avant de compter sur les statuts.
+- Les accusés de réception sortants sont joints à chaque SMS Vonage à l'aide de `APP_URL` public et d'un jeton dérivé de l'API Secret Vonage enregistré; aucune URL de statut séparée n'est à configurer dans Vonage. Vérifiez que `APP_URL` est l'origine HTTPS publique correcte. L'endpoint reçoit les accusés Vonage en GET ou POST. `SMS_WEBHOOK_SECRET` reste l'option HMAC pour les callbacks POST d'un fournisseur générique. Les webhooks entrants STOP/réponses sont distincts des accusés sortants.
 - Les SMS ne sont envoyés qu'aux contacts consentants avec numéro et justificatifs. Respectez les règles locales, les heures d'envoi et les désinscriptions.
 - Aucun test d'envoi externe n'est effectué par la procédure d'installation. Validez avec un petit essai autorisé; aucun résultat de livraison n'est garanti par l'application.
