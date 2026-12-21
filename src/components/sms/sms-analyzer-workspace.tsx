@@ -91,7 +91,6 @@ export function SmsAnalyzerWorkspace() {
             </div>)}</div>
             {analysis.decision !== 'send' && <p className="sms-feedback" style={{ marginTop: 16 }}>Corrigez le brouillon et relancez l’analyse; le résultat ne recommande pas l’envoi.</p>}
           </> : <div className="analytics-panel-empty"><ShieldAlert size={20} /><span>Lancez l’analyse pour afficher le score et les recommandations.</span></div>}
-          <p className="sms-webhook-note"><strong>Décision</strong><span>Le score est une estimation locale basée sur des règles simples. Un score favorable n’assure ni l’acceptation SMS.to ni la livraison.</span></p>
         </div>
       </div>
     </div>
