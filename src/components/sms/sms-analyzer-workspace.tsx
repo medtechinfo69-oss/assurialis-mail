@@ -133,7 +133,7 @@ export function SmsAnalyzerWorkspace() {
           {analysis ? <>
             <div className={`spam-score-hero score-${analysis.level} sms-analysis-hero`}>
               <div className="sms-score-block">
-                <div className="spam-score-badge" aria-label={`Indice de risque : ${100 - analysis.score} sur 100`}><strong>{100 - analysis.score}</strong><span>/100 risque</span></div>
+                <div className="spam-score-badge"><strong>{analysis.score}</strong><span>/100</span></div>
                 <span className={`sms-risk-pill ${analysis.decision === 'send' ? 'is-low' : analysis.decision === 'review' ? 'is-review' : 'is-high'}`}>
                   {analysis.decision === 'send' ? 'RISQUE FAIBLE' : analysis.decision === 'review' ? 'À REVOIR' : 'RISQUE ÉLEVÉ'}
                 </span>
