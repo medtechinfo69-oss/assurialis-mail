@@ -186,14 +186,11 @@ Ne pas lancer de campagne réelle avant que la migration Phase 4 soit appliquée
 - **Phase 6 :** vérificateur de risque anti-spam FR/EN avec aperçu boîte de réception et vérification DNS/SMTP (`/spam-checker`).
 - **Phase 7 :** automatisations e-mail, formulaires de capture RGPD hébergés (`/forms/[slug]`) avec code HTML intégrable, et journal d’activité (`/automations`).
 
-## SMS and Twilio
+## SMS Vonage et e-mail Brevo
 
-SMS campaigns use the existing contacts/lists and shared suppression table. Each recipient must have an E.164 mobile number and SMS consent evidence (source, date, and consent-text version); the server checks these and suppressions again before sending. The campaign form supports either a reusable contact list or individually selected contacts. Message previews estimate GSM-7/Unicode segments and add `STOP SMS` when absent. Incoming STOP requests and Twilio delivery callbacks use Twilio request-signature verification. See the full operator instructions in [docs/twilio-sms.md](docs/twilio-sms.md).
+Les campagnes SMS utilisent les listes/contacts et la table commune de suppressions. Chaque destinataire doit avoir un numéro E.164 et une preuve de consentement SMS. Le formulaire permet une audience par liste ou sélection individuelle; il conserve l'envoi immédiat au lancement et la suppression des campagnes récentes. Voir le guide [Vonage + Brevo](docs/providers-vonage-brevo.md).
 
-- Add a number on the contact create/edit form. Use E.164 format such as `+21612345678`, assign the contact to a list, and record the SMS-consent text version.
-- `/api/sms/campaigns` is session-authenticated; send a `listId` **or** selected `contactIds`, not both. Anonymous access is not allowed.
-- Configure Twilio Account SID/Auth Token in the SMS page; the app stores them encrypted with `AUTH_SECRET`. Configure the displayed `/api/webhooks/sms` endpoint in the Twilio Console for inbound STOP handling. Outbound status callbacks are attached using the public `APP_URL`.
-- A Twilio trial may be available, but it is not a promise of free or unlimited SMS. Trial balance, verified-recipient rules, destination support, sender registration, and current rates are set by Twilio and can vary. Confirm the current terms in the Twilio Console; the app does not invent prices or provider limits.
-- `/api/cron/sms-send` is a `CRON_SECRET`-protected worker, processes bounded batches, rechecks consent/suppressions, records audit events, and retries transient provider failures. Validate the actual Vercel Cron schedule in the project dashboard before relying on automatic scheduled sends.
-
-Verification: `npm test -- tests/sms.test.ts`; targeted lint; `npx prisma validate`. Use only owned, opted-in numbers for provider checks. Tests do not send live SMS.
+- Enregistrez les identifiants Vonage dans Campagnes SMS; les clés sont chiffrées côté serveur. Vérifiez auparavant les crédits, exigences d'essai, destinataires autorisés, pays, tarifs et sender ID dans le compte. Aucun minimum de 10 SMS gratuits n'est garanti.
+- Configurez une clé API Transactional Email Brevo dans Paramètres → comptes d'envoi; vérifiez/validez l'adresse expéditeur dans Brevo.
+- Le endpoint `/api/cron/sms-send` exige `CRON_SECRET` et réévalue consentement/suppressions avant envoi. Consultez les notes webhook du guide avant de compter sur les statuts.
+- Les tests automatisés ne déclenchent aucun envoi réel.

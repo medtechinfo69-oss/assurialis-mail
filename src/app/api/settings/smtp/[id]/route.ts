@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret, encryptSecret } from '@/lib/security';
-import { verifyTwilioEmailCredentials } from '@/lib/email/twilio-comms';
+import { verifyBrevoApiKey } from '@/lib/email/brevo-api';
 import {
   formatSmtpError,
   smtpAccountUpdateSchema,
@@ -76,9 +76,9 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     const now = new Date();
     try {
       const targetPreset = data.providerPreset ?? existing.providerPreset;
-      if (targetPreset === 'twilio_email') {
+      if (targetPreset === 'brevo_email') {
         const startedAt = Date.now();
-        await verifyTwilioEmailCredentials(targetUser, targetPassword);
+        await verifyBrevoApiKey(targetPassword);
         latencyMs = Date.now() - startedAt;
       } else {
         const check = await verifySmtpCredentials({

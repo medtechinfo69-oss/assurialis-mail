@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { createSmsProvider, getConfiguredSmsProvider, isStop, verifySmsWebhook, verifyTwilioWebhook } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider, isStop, verifySmsWebhook } from '@/lib/sms';
 
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
   const raw = await req.text();
   const configured = await getConfiguredSmsProvider();
-  const signature = req.headers.get('x-twilio-signature') ?? req.headers.get('x-sms-signature');
+  const signature = req.headers.get('x-sms-signature');
   let body: Record<string, string>;
   const contentType = req.headers.get('content-type') ?? '';
   if (contentType.includes('application/x-www-form-urlencoded')) {
@@ -17,9 +17,7 @@ export async function POST(req: NextRequest) {
     catch { return NextResponse.json({ error: 'Invalid webhook payload.' }, { status: 400 }); }
   }
 
-  const valid = configured.kind === 'twilio'
-    ? verifyTwilioWebhook(req.url, body, signature, configured.credentials.authToken ?? process.env.TWILIO_AUTH_TOKEN ?? '')
-    : verifySmsWebhook(raw, signature);
+  const valid = verifySmsWebhook(raw, signature);
   if (!valid) return NextResponse.json({ error: 'Invalid webhook signature.' }, { status: 401 });
 
   const provider = createSmsProvider(configured.kind, configured.credentials);

@@ -625,8 +625,6 @@ model SmsCampaign {
   name           String            @db.VarChar(160)
   message        String            @db.VarChar(2000)
   senderId       String            @db.VarChar(11)
-  contentSid     String?           @db.VarChar(34)
-  contentVariables Json?
   provider       String            @default("twilio") @db.VarChar(40)
   prepareCursorId String?
   prepareDone    Boolean           @default(false)

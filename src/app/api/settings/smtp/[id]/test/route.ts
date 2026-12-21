@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { decryptSecret } from '@/lib/security';
-import { formatTwilioCommsEmailError, sendTwilioCommsEmail } from '@/lib/email/twilio-comms';
+import { formatBrevoEmailError, sendBrevoEmail } from '@/lib/email/brevo-api';
 import { formatSmtpError, isSmtpAuthOrConnectError, sendTestSmtpEmail, toSafeSmtpAccount } from '@/lib/email/smtp-accounts';
 
 export const runtime = 'nodejs';
@@ -33,16 +33,15 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   const now = new Date();
   try {
-    if (account.providerPreset === 'twilio_email') {
-      await sendTwilioCommsEmail({
-        accountSid: account.username,
-        authToken: password,
+    if (account.providerPreset === 'brevo_email') {
+      await sendBrevoEmail({
+        apiKey: password,
         fromEmail: account.fromEmail,
         fromName: account.fromName,
         to,
-        subject: 'Test Twilio Comms Email · Assurialis Mail',
-        text: 'Cet e-mail confirme que votre compte Twilio Comms Email peut envoyer depuis Assurialis Mail.',
-        html: '<p><strong>Test Twilio Comms Email réussi.</strong></p><p>Votre expéditeur peut envoyer des e-mails depuis Assurialis Mail.</p>',
+        subject: 'Test Brevo · Assurialis Mail',
+        text: 'Cet e-mail confirme que Brevo peut envoyer depuis Assurialis Mail.',
+        html: '<p><strong>Test Brevo réussi.</strong></p><p>Votre expéditeur peut envoyer des e-mails depuis Assurialis Mail.</p>',
       });
     } else {
       await sendTestSmtpEmail({
@@ -67,8 +66,8 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       account: toSafeSmtpAccount(updated),
     });
   } catch (error) {
-    const message = account.providerPreset === 'twilio_email'
-      ? formatTwilioCommsEmailError(error, account.username)
+    const message = account.providerPreset === 'brevo_email'
+      ? formatBrevoEmailError(error, account.fromEmail)
       : formatSmtpError(error);
     const disable = isSmtpAuthOrConnectError(error);
     const updated = await prisma.smtpAccount.update({

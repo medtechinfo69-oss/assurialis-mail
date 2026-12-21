@@ -5,7 +5,7 @@ import { renderCampaignEmail, type CampaignEmailContent } from '@/lib/email/camp
 import type { TemplateContact } from '@/lib/email/templates';
 import { deriveCampaignToken, getPublicAppOrigin, signTrackedLink } from '@/lib/campaign-security';
 import { isEmailAllowedByEnv, sanitizeHeaderValue } from '@/lib/email/smtp-accounts';
-import { sendTwilioCommsEmail } from '@/lib/email/twilio-comms';
+import { formatBrevoEmailError, sendBrevoEmail } from '@/lib/email/brevo-api';
 
 export type CampaignSmtpTransport = {
   host: string;
@@ -98,17 +98,17 @@ export async function sendSmtpCampaignEmail({
     unsubscribeUrl: oneClickUnsubscribeUrl.toString(),
   });
   const fromName = sanitizeHeaderValue(fromNameRaw);
-  if (smtpTransport?.providerPreset === 'twilio_email') {
-    const result = await sendTwilioCommsEmail({
-      accountSid: user,
-      authToken: password,
+  if (smtpTransport?.providerPreset === 'brevo_email') {
+    let result;
+    try { result = await sendBrevoEmail({
+      apiKey: password,
       fromEmail,
       fromName,
       to,
       subject: render.subject,
       text: render.text,
       html: render.html,
-    });
+    }); } catch (error) { throw new Error(formatBrevoEmailError(error, fromEmail)); }
     return { messageId: result.id || messageId, subject: render.subject };
   }
   const message = new Message({

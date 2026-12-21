@@ -260,14 +260,14 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
     helpLabel: 'Mot de passe d’application Workspace',
   },
   ovh: { short: 'OV', color: '#0B2A5B', bg: '#e8eef7', helpUrl: 'https://www.ovhcloud.com/fr/emails/', helpLabel: 'Console OVHcloud' },
-  twilio_email: {
+  brevo_email: {
     short: 'TW',
     color: '#e21f26',
     bg: '#fff0f0',
-    helpLabel: 'Configurer Twilio Comms Email API',
+    helpLabel: 'Configurer Brevo Transactional Email API',
     steps: [
-      'Renseignez votre Account SID et le nouvel Auth Token Twilio dans les champs d’accès.',
-      'Utilisez une adresse expéditeur autorisée par Twilio dans la région de votre compte.',
+      'Renseignez votre API Key et le nouvel API Secret Vonage dans les champs d’accès.',
+      'Utilisez une Sender ID autorisé dans le pays de votre compte.',
       'Le bouton « Tester » envoie un véritable e-mail de test à l’adresse indiquée.',
     ],
   },
@@ -413,11 +413,11 @@ export function SettingsWorkspace() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingEnv, setTestingEnv] = useState(false);
   const [testTo, setTestTo] = useState('');
-  const [twilioSid, setTwilioSid] = useState('');
-  const [twilioToken, setTwilioToken] = useState('');
-  const [twilioConfigured, setTwilioConfigured] = useState(false);
-  const [savingTwilio, setSavingTwilio] = useState(false);
-  const [twilioMessage, setTwilioMessage] = useState('');
+  const [vonageKey, setVonageKey] = useState('');
+  const [vonageSecret, setVonageSecret] = useState('');
+  const [vonageConfigured, setVonageConfigured] = useState(false);
+  const [savingVonage, setSavingVonage] = useState(false);
+  const [vonageMessage, setVonageMessage] = useState('');
 
   // Quick Send state
   const [quickAccount, setQuickAccount] = useState('env');
@@ -462,7 +462,7 @@ export function SettingsWorkspace() {
       ]);
       const payload = (await smtpRes.json().catch(() => ({}))) as SettingsResponse;
       const providerPayload = (await providersRes.json().catch(() => ({}))) as { providers?: { channel: string; provider: string; configured: boolean; isDefault: boolean }[] };
-      setTwilioConfigured(Boolean(providerPayload.providers?.some((item) => item.channel === 'sms' && item.provider === 'twilio' && item.configured && item.isDefault)));
+      setVonageConfigured(Boolean(providerPayload.providers?.some((item) => item.channel === 'sms' && item.provider === 'vonage' && item.configured && item.isDefault)));
       setData(payload);
       if (payload.envStatus?.fromEmail && !testTo) {
         setTestTo(payload.envStatus.fromEmail);
@@ -878,7 +878,7 @@ export function SettingsWorkspace() {
       toast.success(`Test réussi — ${account.fromEmail} est vérifié et actif !`);
       await load();
     } catch (error) {
-      toast.error(account.providerPreset === 'twilio_email' ? 'Échec du test Twilio Email' : 'Échec du test SMTP', { description: error instanceof Error ? error.message : 'Vérifiez les identifiants et l’adresse expéditeur.' });
+      toast.error(account.providerPreset === 'brevo_email' ? 'Échec du test Brevo Email' : 'Échec du test SMTP', { description: error instanceof Error ? error.message : 'Vérifiez les identifiants et l’adresse expéditeur.' });
       await load();
     } finally {
       setTestingId(null);
@@ -907,26 +907,26 @@ export function SettingsWorkspace() {
     }
   }
 
-  async function saveTwilioSms(event: FormEvent) {
+  async function saveVonageSms(event: FormEvent) {
     event.preventDefault();
-    setSavingTwilio(true);
-    setTwilioMessage('');
+    setSavingVonage(true);
+    setVonageMessage('');
     try {
       const response = await fetch('/api/settings/providers', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel: 'sms', provider: 'twilio', isDefault: true, credentials: JSON.stringify({ accountSid: twilioSid.trim(), authToken: twilioToken }) }),
+        body: JSON.stringify({ channel: 'sms', provider: 'vonage', isDefault: true, credentials: JSON.stringify({ apiKey: vonageKey.trim(), apiSecret: vonageSecret }) }),
       });
       const payload = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(payload.error ?? 'Impossible d’enregistrer les identifiants Twilio.');
-      setTwilioSid('');
-      setTwilioToken('');
-      setTwilioConfigured(true);
-      setTwilioMessage('Identifiants Twilio enregistrés de façon chiffrée. Vous pouvez les utiliser pour envoyer des SMS depuis Campagnes SMS.');
+      if (!response.ok) throw new Error(payload.error ?? 'Impossible d’enregistrer les identifiants Vonage.');
+      setVonageKey('');
+      setVonageSecret('');
+      setVonageConfigured(true);
+      setVonageMessage('Identifiants Vonage enregistré de façon chiffrée. Vérifiez les crédits d’essai, destinataires vérifiés, pays et sender ID dans votre compte.');
     } catch (error) {
-      setTwilioMessage(error instanceof Error ? error.message : 'Échec de l’enregistrement Twilio.');
+      setVonageMessage(error instanceof Error ? error.message : 'Échec de l’enregistrement Vonage.');
     } finally {
-      setSavingTwilio(false);
+      setSavingVonage(false);
     }
   }
 
@@ -1002,7 +1002,7 @@ export function SettingsWorkspace() {
         <div>
           <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI & SÉCURITÉ</div>
           <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
-          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Twilio Comms Email API est disponible pour les e-mails et Twilio Messaging pour les SMS.</p>
+          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Brevo Transactional Email API est disponible pour les e-mails et Vonage pour les SMS.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
@@ -1014,31 +1014,31 @@ export function SettingsWorkspace() {
         </div>
       </div>
 
-      <form className="card-surface settings-card" onSubmit={saveTwilioSms}>
+      <form className="card-surface settings-card" onSubmit={saveVonageSms}>
         <div className="settings-card-head">
           <div>
-            <span className="eyebrow text-teal">TWILIO · SMS</span>
-            <h2>Identifiants d’envoi SMS {twilioConfigured ? '· configurés' : ''}</h2>
-            <p>Ajoutez votre Account SID et Auth Token Twilio. Ils sont chiffrés à l’enregistrement et réutilisés par Campagnes SMS.</p>
+            <span className="eyebrow text-teal">VONAGE · SMS</span>
+            <h2>Identifiants Vonage SMS {vonageConfigured ? '· configurés' : ''}</h2>
+            <p>Ajoutez votre API Key et API Secret Vonage. Ils sont chiffrés à l’enregistrement et réutilisés par Campagnes SMS.</p>
           </div>
           <Send size={20} />
         </div>
         <div className="settings-form-grid">
           <div className="form-field">
-            <label htmlFor="settings-twilio-sid">Account SID</label>
-            <input id="settings-twilio-sid" autoComplete="off" required value={twilioSid} onChange={(event) => setTwilioSid(event.target.value)} placeholder="AC…" />
+            <label htmlFor="settings-vonage-key">API Key</label>
+            <input id="settings-vonage-key" autoComplete="off" required value={vonageKey} onChange={(event) => setVonageKey(event.target.value)} placeholder="API Key Vonage" />
           </div>
           <div className="form-field">
-            <label htmlFor="settings-twilio-token">Auth Token</label>
-            <input id="settings-twilio-token" type="password" autoComplete="new-password" required value={twilioToken} onChange={(event) => setTwilioToken(event.target.value)} placeholder={twilioConfigured ? 'Saisir uniquement pour remplacer le token' : 'Votre token Twilio'} />
+            <label htmlFor="settings-vonage-secret">API Secret</label>
+            <input id="settings-vonage-secret" type="password" autoComplete="new-password" required value={vonageSecret} onChange={(event) => setVonageSecret(event.target.value)} placeholder={vonageConfigured ? 'Saisir uniquement pour remplacer le token' : 'Secret Vonage'} />
           </div>
         </div>
         <div className="settings-card-actions">
-          <button type="submit" className="button-primary" disabled={savingTwilio || !twilioSid.trim() || !twilioToken}>
-            {savingTwilio ? <LoaderCircle size={15} className="campaign-spin" /> : <Lock size={15} />}
-            {savingTwilio ? 'Enregistrement…' : twilioConfigured ? 'Mettre à jour Twilio' : 'Enregistrer Twilio'}
+          <button type="submit" className="button-primary" disabled={savingVonage || !vonageKey.trim() || !vonageSecret}>
+            {savingVonage ? <LoaderCircle size={15} className="campaign-spin" /> : <Lock size={15} />}
+            {savingVonage ? 'Enregistrement…' : vonageConfigured ? 'Mettre à jour Vonage' : 'Enregistrer Vonage'}
           </button>
-          {twilioMessage && <span role="status" className="settings-inline-message">{twilioMessage}</span>}
+          {vonageMessage && <span role="status" className="settings-inline-message">{vonageMessage}</span>}
         </div>
       </form>
 
@@ -1174,13 +1174,13 @@ export function SettingsWorkspace() {
             <h3>Ajoutez vos boîtes d’envoi pour multiplier votre volume</h3>
             <p>Votre compte principal (<strong>{env?.fromEmail || 'non défini'}</strong>) fonctionne déjà. Ajoutez Gmail, Mailjet (6 000/m gratuits) ou un relais haut volume : la rotation automatique répartira vos campagnes.</p>
             <div className="settings-provider-grid-sm">
-              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'twilio_email', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
+              {(['gmail', 'mailjet', 'mailtrap', 'ses', 'brevo_email', 'mailgun', 'smtp2go', 'selfhosted'] as SmtpPresetKey[]).map((key) => {
                 const labelMap: Partial<Record<SmtpPresetKey, string>> = {
                   gmail: 'Gmail',
                   mailjet: 'Mailjet',
                   mailtrap: 'Mailtrap',
                   ses: 'Amazon SES',
-                  twilio_email: 'Twilio Email API',
+                  brevo_email: 'Brevo Email API',
                   mailgun: 'Mailgun EU',
                   smtp2go: 'SMTP2GO',
                   selfhosted: 'VPS Postal',
@@ -1770,7 +1770,7 @@ export function SettingsWorkspace() {
                       {verifyState.status === 'checking' ? (
                         <>
                           <LoaderCircle size={15} className="campaign-spin" />
-                          <span>{form.providerPreset === 'twilio_email' ? 'Vérification des identifiants Twilio Email…' : <>Vérification SMTP en temps réel vers <code>{form.host || 'serveur'}:{form.port}</code>…</>}</span>
+                          <span>{form.providerPreset === 'brevo_email' ? 'Vérification des identifiants Brevo API…' : <>Vérification SMTP en temps réel vers <code>{form.host || 'serveur'}:{form.port}</code>…</>}</span>
                         </>
                       ) : verifyState.status === 'ok' ? (
                         <>
@@ -1809,9 +1809,9 @@ export function SettingsWorkspace() {
                                 : curr.username,
                             }));
                           }}
-                          placeholder={form.providerPreset === 'twilio_email' && form.username ? `${form.username}@twilio.email` : 'contact@votre-domaine.fr'}
+                          placeholder={form.providerPreset === 'brevo_email' ? 'contact@votre-domaine.fr' : 'contact@votre-domaine.fr'}
                         />
-                        {form.providerPreset === 'twilio_email' && <small className="smtp-field-hint">Pour utiliser l’expéditeur d’essai Twilio, saisissez exactement <code>{form.username ? `${form.username}@twilio.email` : 'AccountSID@twilio.email'}</code>. Pour votre propre domaine, vérifiez l’expéditeur dans Twilio.</small>}
+                        {form.providerPreset === 'brevo_email' && <small className="smtp-field-hint">L’adresse expéditeur doit être validée dans Brevo. L’identifiant API est fixe : api.</small>}
                       </div>
 
                       {/* Show Host directly for custom/self-hosted relays */}
@@ -1956,7 +1956,7 @@ export function SettingsWorkspace() {
                             <option value={587}>587 (STARTTLS — SES, Mailjet, Mailgun)</option>
                             <option value={2525}>2525 (Alternative STARTTLS — Elastic, Mailgun)</option>
                             <option value={25}>25 (Relais VPS direct)</option>
-                            <option value={443}>443 (Twilio Comms Email API · HTTPS)</option>
+                            <option value={443}>443 (Brevo Transactional Email API · HTTPS)</option>
                           </select>
                         </div>
                         {activePreset?.mirrorFromEmail && (

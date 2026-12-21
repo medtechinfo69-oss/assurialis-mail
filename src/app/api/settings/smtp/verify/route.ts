@@ -5,7 +5,7 @@ import {
   smtpVerifySchema,
   verifySmtpCredentials,
 } from '@/lib/email/smtp-accounts';
-import { verifyTwilioEmailCredentials } from '@/lib/email/twilio-comms';
+import { verifyBrevoApiKey } from '@/lib/email/brevo-api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,10 +24,10 @@ export async function POST(request: NextRequest) {
   const { providerPreset, host, port, username, password } = parsed.data;
   try {
     const startedAt = Date.now();
-    if (providerPreset === 'twilio_email') {
-      await verifyTwilioEmailCredentials(username, password);
+    if (providerPreset === 'brevo_email') {
+      await verifyBrevoApiKey(password);
       const latencyMs = Date.now() - startedAt;
-      return NextResponse.json({ ok: true, latencyMs, message: `Authentification Twilio vérifiée en ${latencyMs} ms. Aucun e-mail de test n’a été envoyé.` });
+      return NextResponse.json({ ok: true, latencyMs, message: `Clé API Brevo vérifiée en ${latencyMs} ms. Aucun e-mail de test n’a été envoyé.` });
     }
     const result = await verifySmtpCredentials({ host, port, username, password, timeoutMs: 10_000 });
     return NextResponse.json({

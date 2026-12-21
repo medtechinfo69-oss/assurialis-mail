@@ -10,7 +10,7 @@ export type SmtpPresetKey =
   | 'mailtrap'
   | 'zeptomail'
   | 'ses'
-  | 'twilio_email'
+  | 'brevo_email'
   | 'mailgun'
   | 'elastic'
   | 'smtp2go'
@@ -58,18 +58,20 @@ export const SMTP_PRESETS: SmtpPreset[] = [
     category: 'volume',
   },
   {
-    key: 'twilio_email',
-    label: 'Twilio Comms Email API',
-    host: 'comms.twilio.com',
+    key: 'brevo_email',
+    label: 'Brevo Transactional Email API',
+    host: 'api.brevo.com',
     port: 443,
-    dailyLimit: 100,
-    usernameLabel: 'Twilio Account SID',
-    usernamePlaceholder: 'AC…',
-    passwordLabel: 'Twilio Auth Token',
-    passwordPlaceholder: 'Token enregistré chiffré',
-    note: 'Envoi e-mail via l’API HTTPS Twilio Comms. Utilisez un expéditeur autorisé dans Twilio. Le compte d’essai peut limiter les destinataires et le volume.',
+    dailyLimit: 300,
+    defaultUsername: 'api',
+    lockUsername: true,
+    usernameLabel: 'Identifiant API (fixe : api)',
+    usernamePlaceholder: 'api',
+    passwordLabel: 'Clé API Brevo',
+    passwordPlaceholder: 'xkeysib-…',
+    note: 'Envoi via API HTTPS Brevo. L’offre gratuite permet des e-mails transactionnels sous les limites du compte; l’adresse expéditeur doit être validée.',
     isConsumer: false,
-    badge: 'API HTTPS',
+    badge: 'API HTTPS · FREE EMAIL',
     category: 'free',
   },
   {
@@ -379,7 +381,7 @@ const SMTP_PRESET_ENUM = z.enum([
   'mailtrap',
   'zeptomail',
   'ses',
-  'twilio_email',
+  'brevo_email',
   'mailgun',
   'elastic',
   'smtp2go',

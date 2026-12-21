@@ -87,8 +87,8 @@ export async function GET() {
               ? 'Mailjet UE (IP distincte de Gmail)'
               : /mailgun/i.test(a.host)
                 ? 'Mailgun EU (IP dédiée/mutualisée UE)'
-                : /comms\.twilio\.com/i.test(a.host)
-                  ? 'Twilio Comms Email API'
+                : /api\.brevo\.com/i.test(a.host)
+                  ? 'Brevo Transactional Email API'
                   : /amazonaws/i.test(a.host)
                     ? 'Amazon SES (IP mutualisée ou dédiée AWS)'
                     : /scw\.cloud/i.test(a.host)
