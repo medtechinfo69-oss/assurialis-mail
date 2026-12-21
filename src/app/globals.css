@@ -5780,3 +5780,8 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
   line-height: 1.1;
   white-space: nowrap;
 }
+
+/* Sidebar brand-only header: preserve the logo and give navigation room. */
+.sidebar-brand { min-height:126px; padding:8px 4px 18px; }
+.sidebar-logo-frame { margin:0 auto; }
+.mobile-sidebar .sidebar-brand { height:auto; min-height:104px; padding:6px 0 14px; }

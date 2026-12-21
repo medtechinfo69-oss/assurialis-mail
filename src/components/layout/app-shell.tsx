@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { useState } from 'react';
 import {
-  BarChart3, ChevronDown, CircleHelp, ContactRound, FileText, LayoutDashboard,
+  BarChart3, CircleHelp, ContactRound, FileText, LayoutDashboard,
   LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, ShieldCheck, X, Zap, MessageSquare,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
@@ -45,11 +45,6 @@ export function AppShell({ children, userEmail, userName }: { children: React.Re
           <Image src="/assurialis-logo.jpg" alt="Assurialis — L’assurance en toute confiance" width={360} height={240} priority />
         </div>
       </Link>
-      <div className="sidebar-workspace">
-        <span className="workspace-avatar">A</span>
-        <span className="workspace-text"><strong>Assurialis</strong><small>Espace marketing privé</small></span>
-        <ChevronDown size={15} className="workspace-chevron" />
-      </div>
       <div className="nav-caption">ESPACE DE TRAVAIL</div>
       <nav className="sidebar-nav" aria-label="Navigation principale">
         {navigation.map((item) => {
