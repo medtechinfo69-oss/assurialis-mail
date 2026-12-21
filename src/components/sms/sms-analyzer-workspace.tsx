@@ -132,7 +132,12 @@ export function SmsAnalyzerWorkspace() {
         <div className="card-surface spam-card">
           {analysis ? <>
             <div className={`spam-score-hero score-${analysis.level} sms-analysis-hero`}>
-              <div className="spam-score-badge"><strong>{analysis.score}</strong><span>/100 · {analysis.decision === 'send' ? 'FAIBLE RISQUE' : analysis.decision === 'review' ? 'À REVOIR' : 'REJETÉ'}</span></div>
+              <div className="sms-score-block">
+                <div className="spam-score-badge" aria-label={`Indice de risque : ${100 - analysis.score} sur 100`}><strong>{100 - analysis.score}</strong><span>/100 risque</span></div>
+                <span className={`sms-risk-pill ${analysis.decision === 'send' ? 'is-low' : analysis.decision === 'review' ? 'is-review' : 'is-high'}`}>
+                  {analysis.decision === 'send' ? 'RISQUE FAIBLE' : analysis.decision === 'review' ? 'À REVOIR' : 'RISQUE ÉLEVÉ'}
+                </span>
+              </div>
               <div className="spam-score-copy sms-analysis-verdict">
                 <span className="eyebrow text-teal">RÉSULTAT DE L’ANALYSE</span>
                 <h2>{analysis.decision === 'send' ? 'Votre SMS peut être envoyé' : analysis.decision === 'review' ? 'Quelques points à revoir' : 'Envoi bloqué · risque élevé'}</h2>

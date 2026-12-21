@@ -5732,3 +5732,25 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
 .sms-segment-summary > small { color:#73869a; font-size:11px; line-height:1.45; }
 @media (max-width:900px) { .sms-analytics-kpis { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media (max-width:640px) { .sms-analytics-panel { padding:16px; } .sms-analytics-heading { flex-direction:column; } .sms-analytics-actions { width:100%; } .sms-analytics-actions select { flex:1; min-width:0; } .sms-analytics-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .sms-analytics-kpi { padding:10px; gap:8px; } .sms-analytics-kpi strong { font-size:18px; } .sms-analytics-chart-box { height:230px; } .sms-segment-summary { min-width:100%; } }
+
+/* SMS analyzer: clear score meaning and balanced result spacing */
+.sms-analysis-hero { display:grid; grid-template-columns:112px minmax(220px,1fr) minmax(170px,220px); align-items:center; gap:22px; padding:24px; }
+.sms-score-block { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px; }
+.sms-analysis-hero .spam-score-badge { width:94px; height:94px; border-width:5px; gap:2px; }
+.sms-analysis-hero .spam-score-badge strong { font-size:32px; font-variant-numeric:tabular-nums; }
+.sms-analysis-hero .spam-score-badge span { margin:0; font-size:12px; font-weight:750; }
+.sms-risk-pill { display:inline-flex; align-items:center; justify-content:center; min-height:25px; padding:4px 10px; border-radius:999px; font-size:10px; line-height:1; letter-spacing:.055em; font-weight:850; white-space:nowrap; }
+.sms-risk-pill.is-low { color:#126548; background:#e5f6ee; border:1px solid #bfe7d2; }
+.sms-risk-pill.is-review { color:#8b5a0b; background:#fff5dd; border:1px solid #f0d79e; }
+.sms-risk-pill.is-high { color:#a52b36; background:#ffedef; border:1px solid #f1c7cc; }
+.sms-analysis-verdict { min-width:0; }
+.sms-analysis-verdict .eyebrow { margin-bottom:7px; }
+.sms-analysis-verdict h2 { margin:0 0 9px; font-size:20px; line-height:1.3; }
+.sms-analysis-verdict p { max-width:none; margin:0; padding:12px 14px; border:1px solid #d9e9ed; border-radius:10px; background:#f4fafb; color:#425b70; font-size:13px; line-height:1.55; }
+.sms-segment-summary { box-sizing:border-box; width:100%; min-width:0; min-height:132px; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; gap:7px; padding:16px; border:1px solid #dce9ef; border-radius:12px; background:#fff; }
+.sms-segment-summary > span { color:#6b7f95; font-size:10px; font-weight:800; letter-spacing:.09em; }
+.sms-segment-summary strong { color:#0B2A5B; font-size:27px; line-height:1.1; }
+.sms-segment-summary strong small { margin-left:5px; color:#4e647a; font-size:12px; font-weight:650; }
+.sms-segment-summary > small { color:#73869a; font-size:11px; line-height:1.45; }
+@media(max-width:800px) { .sms-analysis-hero { grid-template-columns:100px minmax(0,1fr); gap:16px; padding:18px; } .sms-segment-summary { grid-column:1 / -1; min-height:0; } }
+@media(max-width:520px) { .sms-analysis-hero { grid-template-columns:1fr; justify-items:stretch; gap:14px; } .sms-score-block { flex-direction:row; justify-content:flex-start; } .sms-analysis-verdict { grid-column:1; } .sms-segment-summary { grid-column:1; } }
