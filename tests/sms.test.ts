@@ -6,40 +6,35 @@ describe('SMS utilities', () => {
     expect(isStop(' STOP SMS ')).toBe(true);
     expect(isStop('STOP please')).toBe(false);
   });
-  it('classifies permanent Vonage configuration/credit errors', () => {
+  it('classifies permanent provider configuration/credit errors', () => {
     expect(isPermanentSmsSendError(new Error('Invalid sender'))).toBe(true);
-    expect(isPermanentSmsSendError(new Error('Bad Callback Url :: Unparseable URL'))).toBe(true);
     expect(isPermanentSmsSendError(new Error('temporarily unavailable'))).toBe(false);
   });
-  it('sends Vonage SMS with the configured credentials and normalizes recipient number', async () => {
-    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ messages: [{ 'message-id': 'v-1', status: '0' }] }), { status: 200 }));
+  it('sends SMS.to SMS through its JSON API with bearer authentication', async () => {
+    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: { message_id: 'smsto-1' } }), { status: 200 }));
     vi.stubGlobal('fetch', mock);
     try {
-      const result = await createSmsProvider('vonage', { apiKey: 'key', apiSecret: 'secret' }).send('+21612345678', 'hello', 'Assurialis');
-      expect(result.id).toBe('v-1');
-      const request = mock.mock.calls[0]?.[1] as RequestInit;
-      expect(JSON.parse(String(request.body))).toMatchObject({ api_key: 'key', api_secret: 'secret', to: '21612345678', text: 'hello', from: 'Assurialis' });
+      const result = await createSmsProvider('sms_to', { apiKey: 'test-token' }).send('+21612345678', 'hello', 'Assurialis');
+      expect(result.id).toBe('smsto-1');
+      expect(mock).toHaveBeenCalledWith('https://api.sms.to/sms/send', expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ authorization: 'Bearer test-token', 'content-type': 'application/json' }),
+        body: JSON.stringify({ sender_id: 'Assurialis', to: '+21612345678', message: 'hello' }),
+      }));
     } finally { vi.unstubAllGlobals(); }
   });
-  it('does not send a callback URL that causes Vonage Bad Callback Url failures', async () => {
-    const oldAppUrl = process.env.APP_URL;
-    process.env.APP_URL = 'https://app.example.test';
-    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ messages: [{ 'message-id': 'v-2', status: '0' }] }), { status: 200 }));
+
+  it('surfaces SMS.to API rejection messages', async () => {
+    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: false, message: 'Invalid API key' }), { status: 401 }));
     vi.stubGlobal('fetch', mock);
     try {
-      await createSmsProvider('vonage', { apiKey: 'key', apiSecret: 'secret' }).send('+21612345678', 'hello', 'Brand');
-      const request = mock.mock.calls[0]?.[1] as RequestInit;
-      const payload = JSON.parse(String(request.body)) as Record<string, string>;
-      expect(payload.callback).toBeUndefined();
-    } finally {
-      if (oldAppUrl === undefined) delete process.env.APP_URL; else process.env.APP_URL = oldAppUrl;
-      vi.unstubAllGlobals();
-    }
+      await expect(createSmsProvider('sms_to', { apiKey: 'bad-token' }).send('+21612345678', 'hello', 'Brand')).rejects.toThrow('Invalid API key');
+    } finally { vi.unstubAllGlobals(); }
   });
 
-  it('parses native Vonage delivery receipt fields', () => {
-    const parsed = createSmsProvider('vonage').parseWebhook({ messageId: 'receipt-1', status: 'delivered', msisdn: '21612345678' });
-    expect(parsed).toEqual({ id: 'receipt-1', status: 'delivered', phone: '21612345678' });
+  it('parses SMS.to-style status receipt fields', () => {
+    const parsed = createSmsProvider('sms_to').parseWebhook({ message_id: 'receipt-1', status: 'delivered', to: '+21612345678' });
+    expect(parsed).toEqual({ id: 'receipt-1', status: 'delivered', phone: '+21612345678' });
   });
 
   it('estimates GSM and Unicode multipart segments', () => {

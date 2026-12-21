@@ -21,30 +21,32 @@ export async function getConfiguredSmsProvider() {
     const credentials = JSON.parse(decryptSecret(row.encryptedCredentials)) as Record<string, string>;
     return { kind: row.provider, credentials };
   }
-  return { kind: process.env.SMS_PROVIDER ?? 'generic', credentials: {} as Record<string, string> };
+  return { kind: process.env.SMS_PROVIDER ?? 'sms_to', credentials: {} as Record<string, string> };
 }
 
 export function isPermanentSmsSendError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error ?? '');
-  return /invalid|not authorized|insufficient credit|invalid sender|bad callback url/i.test(message);
+  return /invalid|not authorized|insufficient credit|invalid sender|bad callback url|unauthorized|authentication/i.test(message);
 }
 
 
 export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', credentials: Record<string, string> = {}): SmsProvider {
   return {
     async send(to, body, senderId) {
-      if (kind === 'vonage') {
-        const key = credentials.apiKey ?? process.env.VONAGE_API_KEY, secret = credentials.apiSecret ?? process.env.VONAGE_API_SECRET;
-        if (!key || !secret) throw new Error('Vonage credentials are not configured.');
-        // Do not send a per-message callback URL to Vonage: its legacy SMS API
-        // rejects callback URLs on some accounts with "Bad Callback Url" even
-        // when the URL is syntactically valid. Delivery receipts can be enabled
-        // separately once the Vonage account-level callback endpoint is set up.
-        const payload: Record<string, string> = { api_key: key, api_secret: secret, to: to.replace(/^\+/, ''), from: senderId, text: body };
-        const r = await fetch('https://rest.nexmo.com/sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000) });
-        const j = await r.json() as { messages?: { 'message-id'?: string; status?: string; 'error-text'?: string }[] };
-        const msg = j.messages?.[0]; if (!r.ok || !msg?.['message-id'] || msg.status !== '0') throw new Error(msg?.['error-text'] ?? 'Vonage send failed.');
-        return { id: msg['message-id'] };
+      if (kind === 'sms_to') {
+        const apiKey = credentials.apiKey ?? process.env.SMS_TO_API_KEY;
+        if (!apiKey) throw new Error('Clé API SMS.to non configurée.');
+        const response = await fetch('https://api.sms.to/sms/send', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ sender_id: senderId, to, message: body }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        const result = await response.json().catch(() => ({})) as Record<string, unknown> & { message?: string; success?: boolean | string; data?: Record<string, unknown> };
+        const data = result.data && typeof result.data === 'object' ? result.data : result;
+        const id = String(data.message_id ?? data.id ?? data.messageId ?? '');
+        if (!response.ok || result.success === false || !id) throw new Error(String(result.message ?? `SMS.to a refusé l’envoi (HTTP ${response.status}).`));
+        return { id };
       }
       const url = credentials.gatewayUrl ?? process.env.SMS_GATEWAY_URL, key = credentials.gatewayToken ?? process.env.SMS_GATEWAY_TOKEN;
       if (!url || !key) throw new Error('Generic SMS gateway credentials are not configured.');
@@ -52,7 +54,7 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
       const j = await r.json() as { id?: string }; if (!r.ok || !j.id) throw new Error('Generic SMS gateway send failed.'); return { id: j.id };
     },
     async getStatus() { return 'queued'; },
-    parseWebhook(body) { const v = (body ?? {}) as Record<string, unknown>; return { id: String(v.MessageSid ?? v.message_uuid ?? v.messageId ?? v['message-id'] ?? v.id ?? ''), status: mapStatus(String(v.MessageStatus ?? v.status ?? 'failed')), phone: String(v.From ?? v.msisdn ?? v.to ?? v.phone ?? '') }; },
+    parseWebhook(body) { const v = (body ?? {}) as Record<string, unknown>; return { id: String(v.MessageSid ?? v.message_uuid ?? v.messageId ?? v.message_id ?? v['message-id'] ?? v.id ?? ''), status: mapStatus(String(v.MessageStatus ?? v.status ?? 'failed')), phone: String(v.From ?? v.msisdn ?? v.to ?? v.phone ?? '') }; },
   };
 }
 
@@ -62,12 +64,6 @@ export function smsSegments(text: string) {
   const units = gsm7 ? [...text].reduce((n, c) => n + ("^{}\\[~]|€".includes(c) ? 2 : 1), 0) : [...text].length;
   const single = gsm7 ? 160 : 70, multi = gsm7 ? 153 : 67;
   return { encoding: gsm7 ? 'GSM-7' : 'Unicode', characters: [...text].length, segments: units <= single ? 1 : Math.ceil(units / multi) };
-}
-export function verifyVonageWebhookToken(token: string | null, apiSecret: string) {
-  if (!token || !apiSecret) return false;
-  const expected = createHmac('sha256', apiSecret).update('sms-status-callback-v1').digest('hex');
-  const a = Buffer.from(expected), b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 export function verifySmsWebhook(raw: string, signature: string | null, secret = process.env.SMS_WEBHOOK_SECRET) {
   if (!secret || !signature) return false;

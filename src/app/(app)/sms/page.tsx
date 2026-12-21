@@ -35,8 +35,7 @@ export default function SmsPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [estimate, setEstimate] = useState({ encoding: 'GSM-7', segments: 1 });
-  const [vonageKey, setVonageKey] = useState('');
-  const [vonageSecret, setVonageSecret] = useState('');
+  const [smsToKey, setSmsToKey] = useState('');
   const [providerReady, setProviderReady] = useState(false);
   const [providerMessage, setProviderMessage] = useState('');
   const [savingProvider, setSavingProvider] = useState(false);
@@ -51,7 +50,7 @@ export default function SmsPage() {
       .then((result) => setLists(result.lists ?? []));
     fetch('/api/settings/providers')
       .then((response) => response.json() as Promise<{ providers?: { channel: string; provider: string; configured: boolean; isDefault: boolean }[] }>)
-      .then((result) => setProviderReady(Boolean(result.providers?.some((provider) => provider.channel === 'sms' && provider.provider === 'vonage' && provider.configured && provider.isDefault))));
+      .then((result) => setProviderReady(Boolean(result.providers?.some((provider) => provider.channel === 'sms' && provider.provider === 'sms_to' && provider.configured && provider.isDefault))));
   }, []);
 
   useEffect(() => {
@@ -94,7 +93,7 @@ export default function SmsPage() {
       if (!response.ok) throw new Error(result.error ?? 'Impossible de créer la campagne.');
       setData((previous) => [result.campaign, ...previous]);
       const providerError = result.immediateErrors?.[0];
-      setError(`${result.sentImmediately ?? 0} SMS envoyé(s) immédiatement${result.immediateFailures ? `, ${result.immediateFailures} échec(s) à vérifier` : ''}.${providerError ? ` Erreur Vonage : ${providerError}` : ''}${result.pending ? ` ${result.pending} reste(nt) en file pour le traitement suivant.` : ''}${result.skippedWithoutPhone ? ` ${result.skippedWithoutPhone} contact(s) ignoré(s) sans numéro valide.` : ''}`);
+      setError(`${result.sentImmediately ?? 0} SMS envoyé(s) immédiatement${result.immediateFailures ? `, ${result.immediateFailures} échec(s) à vérifier` : ''}.${providerError ? ` Erreur SMS.to : ${providerError}` : ''}${result.pending ? ` ${result.pending} reste(nt) en file pour le traitement suivant.` : ''}${result.skippedWithoutPhone ? ` ${result.skippedWithoutPhone} contact(s) ignoré(s) sans numéro valide.` : ''}`);
       setSelectedContactIds([]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Impossible de créer la campagne.');
@@ -103,12 +102,12 @@ export default function SmsPage() {
     }
   }
 
-  async function saveVonage(event: FormEvent<HTMLFormElement>) {
+  async function saveSmsTo(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setProviderMessage(''); setSavingProvider(true);
     try {
-      const response = await fetch('/api/settings/providers', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel: 'sms', provider: 'vonage', isDefault: true, credentials: JSON.stringify({ apiKey: vonageKey.trim(), apiSecret: vonageSecret }) }) });
-      if (!response.ok) throw new Error('Impossible d’enregistrer les identifiants Vonage.');
-      setProviderReady(true); setVonageKey(''); setVonageSecret(''); setProviderMessage('Identifiants Vonage enregistrés de façon chiffrée. Vérifiez les crédits, l’éligibilité d’essai, le pays destinataire et l’identifiant expéditeur dans Vonage.');
+      const response = await fetch('/api/settings/providers', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel: 'sms', provider: 'sms_to', isDefault: true, credentials: JSON.stringify({ apiKey: smsToKey.trim() }) }) });
+      if (!response.ok) throw new Error('Impossible d’enregistrer la clé API SMS.to.');
+      setProviderReady(true); setSmsToKey(''); setProviderMessage('Clé API SMS.to enregistrée de façon chiffrée. Vérifiez votre solde, le pays destinataire et votre Sender ID dans SMS.to.');
     } catch (cause) { setProviderMessage(cause instanceof Error ? cause.message : 'Erreur de configuration.'); }
     finally { setSavingProvider(false); }
   }
@@ -139,7 +138,7 @@ export default function SmsPage() {
     <section className="sms-page">
       <header className="page-heading sms-page-heading">
         <div><p className="eyebrow">MESSAGERIE · SMS</p><h1>Campagnes SMS</h1><p>Envoyez uniquement aux contacts consentants, suivez la livraison et respectez STOP.</p></div>
-        <span className={`sms-provider-pill ${providerReady ? 'is-ready' : 'is-pending'}`}><i />{providerReady ? 'Vonage configuré' : 'Configuration requise'}</span>
+        <span className={`sms-provider-pill ${providerReady ? 'is-ready' : 'is-pending'}`}><i />{providerReady ? 'SMS.to configuré' : 'Configuration requise'}</span>
       </header>
       <div className="sms-metrics-grid" aria-label="Synthèse des campagnes SMS">
         <article className="sms-metric-card"><span className="sms-metric-icon metric-teal"><MessageSquareText size={17} /></span><div><strong>{summary.campaigns.toLocaleString('fr-FR')}</strong><small>Campagnes</small></div></article>
@@ -147,15 +146,14 @@ export default function SmsPage() {
         <article className="sms-metric-card"><span className="sms-metric-icon metric-green"><CheckCircle2 size={17} /></span><div><strong>{summary.delivered.toLocaleString('fr-FR')}</strong><small>Distribués</small></div></article>
         <article className="sms-metric-card"><span className="sms-metric-icon metric-rose"><AlertTriangle size={17} /></span><div><strong>{summary.failed.toLocaleString('fr-FR')}</strong><small>Échecs</small></div></article>
       </div>
-      <form className="card-surface sms-provider-card" onSubmit={saveVonage}>
-        <div className="sms-section-heading"><div><span className="sms-card-eyebrow">FOURNISSEUR</span><h2>Connecter Vonage SMS</h2><p>Les identifiants sont chiffrés avant stockage. Ils ne seront jamais renvoyés au navigateur.</p></div><span className="sms-provider-logo">V</span></div>
+      <form className="card-surface sms-provider-card" onSubmit={saveSmsTo}>
+        <div className="sms-section-heading"><div><span className="sms-card-eyebrow">FOURNISSEUR</span><h2>Connecter SMS.to</h2><p>La clé API est chiffrée avant stockage et jamais renvoyée au navigateur.</p></div><span className="sms-provider-logo">S</span></div>
         <div className="sms-provider-fields">
-          <label>API Key<input required autoComplete="off" value={vonageKey} onChange={(event) => setVonageKey(event.target.value)} placeholder="Clé API du tableau de bord Vonage" /></label>
-          <label>API Secret<input required type="password" autoComplete="new-password" value={vonageSecret} onChange={(event) => setVonageSecret(event.target.value)} placeholder="Secret Vonage" /></label>
-          <button className="button-primary" type="submit" disabled={savingProvider}>{savingProvider ? 'Enregistrement…' : 'Enregistrer Vonage'}</button>
+          <label>API Key<input required type="password" autoComplete="off" value={smsToKey} onChange={(event) => setSmsToKey(event.target.value)} placeholder="Clé API SMS.to" /></label>
+          <button className="button-primary" type="submit" disabled={savingProvider}>{savingProvider ? 'Enregistrement…' : 'Enregistrer SMS.to'}</button>
         </div>
         {providerMessage && <p className="sms-feedback" role="status">{providerMessage}</p>}
-        <p className="sms-webhook-note"><strong>Configuration Vonage</strong><span>Utilisez un numéro ou Sender ID autorisé pour le pays destinataire. Les crédits d’essai, destinataires vérifiés et tarifs dépendent de votre compte Vonage. L’application joint un callback de statut aux envois; l’URL publique APP_URL doit être correcte.</span></p>
+        <p className="sms-webhook-note"><strong>Configuration SMS.to</strong><span>Utilisez une clé API SMS.to active et un Sender ID autorisé. Vérifiez le solde, les pays desservis, les tarifs et les exigences de votre compte. L’API confirme l’acceptation de l’envoi; cela ne prouve pas la livraison au téléphone. Les statuts de livraison nécessitent une configuration de callback SMS.to distincte.</span></p>
       </form>
       <div className="sms-layout">
         <form className="card-surface sms-campaign-card" onSubmit={submit}>
@@ -163,8 +161,8 @@ export default function SmsPage() {
           <label>Nom<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
           <label>Message<textarea required maxLength={1900} value={form.message} onChange={(event) => { setForm({ ...form, message: event.target.value }); count(`${event.target.value}\nSTOP SMS`); }} placeholder="Bonjour {prenom}, votre contrat…" /></label>
           <small>{estimate.encoding} · {estimate.segments} segment(s) estimé(s) · STOP SMS ajouté automatiquement</small>
-          {/* free text; provider trial restrictions are controlled by Vonage */}
-          <label>Sender ID / numéro Vonage<input required maxLength={16} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} placeholder="+216… ou identifiant validé" /></label>
+          {/* Sender ID availability and registration are controlled by SMS.to and destination-country rules. */}
+          <label>Sender ID SMS.to<input required maxLength={16} value={form.senderId} onChange={(event) => setForm({ ...form, senderId: event.target.value })} placeholder="+216… ou identifiant validé" /></label>
           <label>Audience<select value={audienceMode} onChange={(event) => setAudienceMode(event.target.value as 'list' | 'contacts')}><option value="list">Toute une liste</option><option value="contacts">Contacts choisis</option></select></label>
           {audienceMode === 'list' ? (
             <label>Liste<select required value={form.listId} onChange={(event) => setForm({ ...form, listId: event.target.value })}><option value="">Choisir une liste</option>{lists.map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
@@ -182,12 +180,12 @@ export default function SmsPage() {
             </div>
           )}
           <small>L’envoi démarre dès la création. Le premier lot part immédiatement; les éventuels SMS restants restent en file de traitement.</small>
-          <button className="button-primary sms-create-button" disabled={busy || !providerReady || (audienceMode === 'contacts' && selectedContactIds.length === 0)}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez Vonage pour continuer' : 'Créer et envoyer maintenant'}</button>
+          <button className="button-primary sms-create-button" disabled={busy || !providerReady || (audienceMode === 'contacts' && selectedContactIds.length === 0)}>{busy ? 'Enregistrement…' : !providerReady ? 'Configurez SMS.to pour continuer' : 'Créer et envoyer maintenant'}</button>
           {error && <p className="sms-feedback" role="status">{error}</p>}
         </form>
         <div className="card-surface sms-campaign-list-card">
           <div className="sms-section-heading"><div><span className="sms-card-eyebrow">ACTIVITÉ</span><h2>Campagnes récentes</h2></div></div>
-          {data.length ? <div className="sms-campaign-list">{data.map((campaign) => <article className="sms-campaign-row" key={campaign.id}><span className="sms-campaign-icon">SMS</span><div><strong>{campaign.name}</strong><p><span className={`sms-status status-${campaign.status.toLowerCase()}`}>{campaign.status}</span><span>{campaign._count?.messages ?? 0} messages</span><span>{campaign.stats?.delivered ?? 0} remis</span><span>{campaign.stats?.failed ?? 0} échoués</span></p></div><button type="button" className="sms-delete-button" aria-label={`Supprimer ${campaign.name}`} title="Supprimer la campagne et son historique" disabled={deletingCampaignId === campaign.id} onClick={() => void deleteCampaign(campaign)}><Trash2 size={16} /></button></article>)}</div> : <div className="sms-empty"><span>SMS</span><strong>Aucune campagne pour le moment</strong><p>Créez une campagne après avoir configuré Vonage et validé le consentement de vos contacts.</p></div>}
+          {data.length ? <div className="sms-campaign-list">{data.map((campaign) => <article className="sms-campaign-row" key={campaign.id}><span className="sms-campaign-icon">SMS</span><div><strong>{campaign.name}</strong><p><span className={`sms-status status-${campaign.status.toLowerCase()}`}>{campaign.status}</span><span>{campaign._count?.messages ?? 0} messages</span><span>{campaign.stats?.delivered ?? 0} remis</span><span>{campaign.stats?.failed ?? 0} échoués</span></p></div><button type="button" className="sms-delete-button" aria-label={`Supprimer ${campaign.name}`} title="Supprimer la campagne et son historique" disabled={deletingCampaignId === campaign.id} onClick={() => void deleteCampaign(campaign)}><Trash2 size={16} /></button></article>)}</div> : <div className="sms-empty"><span>SMS</span><strong>Aucune campagne pour le moment</strong><p>Créez une campagne après avoir configuré SMS.to et validé le consentement de vos contacts.</p></div>}
         </div>
       </div>
     </section>

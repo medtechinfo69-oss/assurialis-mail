@@ -266,7 +266,7 @@ const PROVIDER_META: Record<SmtpPresetKey, { short: string; color: string; bg: s
     bg: '#fff0f0',
     helpLabel: 'Configurer Brevo Transactional Email API',
     steps: [
-      'Renseignez votre API Key et le nouvel API Secret Vonage dans les champs d’accès.',
+      'Renseignez votre clé API SMS.to dans les champs d’accès.',
       'Utilisez une Sender ID autorisé dans le pays de votre compte.',
       'Le bouton « Tester » envoie un véritable e-mail de test à l’adresse indiquée.',
     ],
@@ -413,11 +413,10 @@ export function SettingsWorkspace() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testingEnv, setTestingEnv] = useState(false);
   const [testTo, setTestTo] = useState('');
-  const [vonageKey, setVonageKey] = useState('');
-  const [vonageSecret, setVonageSecret] = useState('');
-  const [vonageConfigured, setVonageConfigured] = useState(false);
-  const [savingVonage, setSavingVonage] = useState(false);
-  const [vonageMessage, setVonageMessage] = useState('');
+  const [smsToKey, setSmsToKey] = useState('');
+  const [smsToConfigured, setSmsToConfigured] = useState(false);
+  const [savingSmsTo, setSavingSmsTo] = useState(false);
+  const [smsToMessage, setSmsToMessage] = useState('');
 
   // Quick Send state
   const [quickAccount, setQuickAccount] = useState('env');
@@ -462,7 +461,7 @@ export function SettingsWorkspace() {
       ]);
       const payload = (await smtpRes.json().catch(() => ({}))) as SettingsResponse;
       const providerPayload = (await providersRes.json().catch(() => ({}))) as { providers?: { channel: string; provider: string; configured: boolean; isDefault: boolean }[] };
-      setVonageConfigured(Boolean(providerPayload.providers?.some((item) => item.channel === 'sms' && item.provider === 'vonage' && item.configured && item.isDefault)));
+      setSmsToConfigured(Boolean(providerPayload.providers?.some((item) => item.channel === 'sms' && item.provider === 'sms_to' && item.configured && item.isDefault)));
       setData(payload);
       if (payload.envStatus?.fromEmail && !testTo) {
         setTestTo(payload.envStatus.fromEmail);
@@ -907,26 +906,25 @@ export function SettingsWorkspace() {
     }
   }
 
-  async function saveVonageSms(event: FormEvent) {
+  async function saveSmsTo(event: FormEvent) {
     event.preventDefault();
-    setSavingVonage(true);
-    setVonageMessage('');
+    setSavingSmsTo(true);
+    setSmsToMessage('');
     try {
       const response = await fetch('/api/settings/providers', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel: 'sms', provider: 'vonage', isDefault: true, credentials: JSON.stringify({ apiKey: vonageKey.trim(), apiSecret: vonageSecret }) }),
+        body: JSON.stringify({ channel: 'sms', provider: 'sms_to', isDefault: true, credentials: JSON.stringify({ apiKey: smsToKey.trim() }) }),
       });
       const payload = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(payload.error ?? 'Impossible d’enregistrer les identifiants Vonage.');
-      setVonageKey('');
-      setVonageSecret('');
-      setVonageConfigured(true);
-      setVonageMessage('Identifiants Vonage enregistré de façon chiffrée. Vérifiez les crédits d’essai, destinataires vérifiés, pays et sender ID dans votre compte.');
+      if (!response.ok) throw new Error(payload.error ?? 'Impossible d’enregistrer la clé API SMS.to.');
+      setSmsToKey('');
+      setSmsToConfigured(true);
+      setSmsToMessage('Clé API SMS.to enregistrée de façon chiffrée. Vérifiez le solde, les pays desservis et le Sender ID dans votre compte.');
     } catch (error) {
-      setVonageMessage(error instanceof Error ? error.message : 'Échec de l’enregistrement Vonage.');
+      setSmsToMessage(error instanceof Error ? error.message : 'Échec de l’enregistrement SMS.to.');
     } finally {
-      setSavingVonage(false);
+      setSavingSmsTo(false);
     }
   }
 
@@ -1002,7 +1000,7 @@ export function SettingsWorkspace() {
         <div>
           <div className="eyebrow text-teal"><span className="eyebrow-dot" /> COMPTES D’ENVOI & SÉCURITÉ</div>
           <h1>Envoyez plus d’e-mails en toute simplicité.</h1>
-          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Brevo Transactional Email API est disponible pour les e-mails et Vonage pour les SMS.</p>
+          <p>Ajoutez plusieurs boîtes Gmail, Outlook, Yahoo, Mailjet ou relais haut volume (Amazon SES, Mailgun, VPS Postal), et gérez vos identifiants. Brevo Transactional Email API est disponible pour les e-mails et SMS.to pour les SMS.</p>
         </div>
         <div className="heading-actions">
           <button type="button" className="button-secondary" onClick={() => void load()} disabled={loading}>
@@ -1014,31 +1012,27 @@ export function SettingsWorkspace() {
         </div>
       </div>
 
-      <form className="card-surface settings-card" onSubmit={saveVonageSms}>
+      <form className="card-surface settings-card" onSubmit={saveSmsTo}>
         <div className="settings-card-head">
           <div>
-            <span className="eyebrow text-teal">VONAGE · SMS</span>
-            <h2>Identifiants Vonage SMS {vonageConfigured ? '· configurés' : ''}</h2>
-            <p>Ajoutez votre API Key et API Secret Vonage. Ils sont chiffrés à l’enregistrement et réutilisés par Campagnes SMS.</p>
+            <span className="eyebrow text-teal">SMS.TO · SMS</span>
+            <h2>SMS.to {smsToConfigured ? '· configuré' : ''}</h2>
+            <p>Ajoutez votre clé API SMS.to. Elle est chiffrée à l’enregistrement et réutilisée par Campagnes SMS.</p>
           </div>
           <Send size={20} />
         </div>
         <div className="settings-form-grid">
           <div className="form-field">
-            <label htmlFor="settings-vonage-key">API Key</label>
-            <input id="settings-vonage-key" autoComplete="off" required value={vonageKey} onChange={(event) => setVonageKey(event.target.value)} placeholder="API Key Vonage" />
-          </div>
-          <div className="form-field">
-            <label htmlFor="settings-vonage-secret">API Secret</label>
-            <input id="settings-vonage-secret" type="password" autoComplete="new-password" required value={vonageSecret} onChange={(event) => setVonageSecret(event.target.value)} placeholder={vonageConfigured ? 'Saisir uniquement pour remplacer le token' : 'Secret Vonage'} />
+            <label htmlFor="settings-smsto-key">API Key</label>
+            <input id="settings-smsto-key" type="password" autoComplete="new-password" required value={smsToKey} onChange={(event) => setSmsToKey(event.target.value)} placeholder="Clé API SMS.to" />
           </div>
         </div>
         <div className="settings-card-actions">
-          <button type="submit" className="button-primary" disabled={savingVonage || !vonageKey.trim() || !vonageSecret}>
-            {savingVonage ? <LoaderCircle size={15} className="campaign-spin" /> : <Lock size={15} />}
-            {savingVonage ? 'Enregistrement…' : vonageConfigured ? 'Mettre à jour Vonage' : 'Enregistrer Vonage'}
+          <button type="submit" className="button-primary" disabled={savingSmsTo || !smsToKey.trim()}>
+            {savingSmsTo ? <LoaderCircle size={15} className="campaign-spin" /> : <Lock size={15} />}
+            {savingSmsTo ? 'Enregistrement…' : smsToConfigured ? 'Mettre à jour SMS.to' : 'Enregistrer SMS.to'}
           </button>
-          {vonageMessage && <span role="status" className="settings-inline-message">{vonageMessage}</span>}
+          {smsToMessage && <span role="status" className="settings-inline-message">{smsToMessage}</span>}
         </div>
       </form>
 

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { timingSafeEqual } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
-import { createSmsProvider, getConfiguredSmsProvider, isStop, verifySmsWebhook, verifyVonageWebhookToken } from '@/lib/sms';
+import { createSmsProvider, getConfiguredSmsProvider, isStop, verifySmsWebhook } from '@/lib/sms';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,8 +10,6 @@ async function processWebhook(req: NextRequest, method: 'GET' | 'POST') {
   let body: Record<string, unknown>;
   let raw = '';
   const requestUrl = new URL(req.url);
-  const pathToken = requestUrl.pathname.split('/').filter(Boolean).at(-1) ?? null;
-  const token = requestUrl.searchParams.get('token') ?? (pathToken === 'sms' ? null : pathToken);
 
   if (method === 'GET') {
     body = Object.fromEntries(requestUrl.searchParams.entries());
@@ -28,11 +25,9 @@ async function processWebhook(req: NextRequest, method: 'GET' | 'POST') {
     }
   }
 
-  const vonageAuthenticated = configured.kind === 'vonage'
-    && verifyVonageWebhookToken(token, configured.credentials.apiSecret ?? '');
   const genericAuthenticated = method === 'POST'
     && verifySmsWebhook(raw, req.headers.get('x-sms-signature'));
-  if (!vonageAuthenticated && !genericAuthenticated) {
+  if (!genericAuthenticated) {
     return NextResponse.json({ error: 'Invalid webhook signature.' }, { status: 401 });
   }
 

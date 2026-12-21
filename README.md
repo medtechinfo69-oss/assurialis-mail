@@ -186,11 +186,11 @@ Ne pas lancer de campagne réelle avant que la migration Phase 4 soit appliquée
 - **Phase 6 :** vérificateur de risque anti-spam FR/EN avec aperçu boîte de réception et vérification DNS/SMTP (`/spam-checker`).
 - **Phase 7 :** automatisations e-mail, formulaires de capture RGPD hébergés (`/forms/[slug]`) avec code HTML intégrable, et journal d’activité (`/automations`).
 
-## SMS Vonage et e-mail Brevo
+## SMS.to SMS et e-mail Brevo
 
-Les campagnes SMS utilisent les listes/contacts et la table commune de suppressions. Chaque destinataire doit avoir un numéro E.164 et une preuve de consentement SMS. Le formulaire permet une audience par liste ou sélection individuelle; il conserve l'envoi immédiat au lancement et la suppression des campagnes récentes. Voir le guide [Vonage + Brevo](docs/providers-vonage-brevo.md).
+Les campagnes SMS utilisent SMS.to ainsi que les listes/contacts et la table commune de suppressions. Chaque destinataire doit avoir un numéro E.164 et une preuve de consentement SMS. Le formulaire permet une audience par liste ou sélection individuelle. Voir le guide [SMS.to + Brevo](docs/providers-smsto-brevo.md).
 
-- Enregistrez les identifiants Vonage dans Campagnes SMS; les clés sont chiffrées côté serveur. Vérifiez auparavant les crédits, exigences d'essai, destinataires autorisés, pays, tarifs et sender ID dans le compte. Aucun minimum de 10 SMS gratuits n'est garanti.
+- Enregistrez la clé API SMS.to dans Campagnes SMS; elle est chiffrée côté serveur. Vérifiez le solde, les tarifs, les pays autorisés et le Sender ID dans votre compte.
 - Configurez une clé API Transactional Email Brevo dans Paramètres → comptes d'envoi; vérifiez/validez l'adresse expéditeur dans Brevo.
-- Le endpoint `/api/cron/sms-send` exige `CRON_SECRET` et réévalue consentement/suppressions avant envoi. Consultez les notes webhook du guide avant de compter sur les statuts.
+- Le endpoint `/api/cron/sms-send` exige `CRON_SECRET` et réévalue consentement/suppressions avant envoi. `SENT` confirme l'acceptation API, pas la livraison réelle; configurez un callback SMS.to séparément pour suivre les accusés de réception.
 - Les tests automatisés ne déclenchent aucun envoi réel.

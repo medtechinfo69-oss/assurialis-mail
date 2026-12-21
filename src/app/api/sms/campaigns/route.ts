@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
       status: 'SENDING',
       totalCount: prepared.length,
     } });
-    const rows = prepared.map((row) => ({ ...row, campaignId: campaign.id, provider: process.env.SMS_PROVIDER ?? 'vonage' }));
+    const rows = prepared.map((row) => ({ ...row, campaignId: campaign.id, provider: process.env.SMS_PROVIDER ?? 'sms_to' }));
     await prisma.smsMessage.createMany({ data: rows, skipDuplicates: true });
 
     // Send the first batch before returning; the scheduled worker handles the remaining queue.
