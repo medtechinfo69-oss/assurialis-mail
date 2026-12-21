@@ -55,6 +55,13 @@ export async function GET() {
       recentEvents,
       recentActivity,
       dueJobs,
+      smsCampaignCount,
+      smsSentToday,
+      smsDeliveredToday,
+      smsFailedToday,
+      smsQueued,
+      smsProcessing,
+      recentSmsMessages,
     ] = await Promise.all([
       prisma.contact.groupBy({ by: ['status'], _count: { _all: true } }),
       prisma.contact.count({ where: { isRoleAddress: true } }),
@@ -161,6 +168,16 @@ export async function GET() {
         distinct: ['campaignId'],
         take: 10,
       }).catch(() => [] as Array<{ campaignId: string }>),
+      prisma.smsCampaign.count().catch(() => 0),
+      prisma.smsMessage.count({ where: { status: { in: ['SENT', 'DELIVERED'] }, sentAt: { gte: dayStart } } }).catch(() => 0),
+      prisma.smsMessage.count({ where: { status: 'DELIVERED', deliveredAt: { gte: dayStart } } }).catch(() => 0),
+      prisma.smsMessage.count({ where: { status: { in: ['FAILED', 'UNDELIVERED'] }, updatedAt: { gte: dayStart } } }).catch(() => 0),
+      prisma.smsMessage.count({ where: { status: 'QUEUED' } }).catch(() => 0),
+      prisma.smsMessage.count({ where: { status: 'PROCESSING' } }).catch(() => 0),
+      prisma.smsMessage.findMany({
+        orderBy: { updatedAt: 'desc' }, take: 7,
+        select: { id: true, phone: true, status: true, lastError: true, updatedAt: true, campaign: { select: { name: true } } },
+      }).catch(() => [] as Array<{ id: string; phone: string; status: string; lastError: string | null; updatedAt: Date; campaign: { name: string } }>),
     ]);
 
     const campaignIds = recentCampaigns.map((c) => c.id);
@@ -291,6 +308,7 @@ export async function GET() {
     const hasActiveWork =
       activeCampaigns.some((c) => c.status === 'SENDING') ||
       dueCampaignIds.length > 0 ||
+      (smsQueued + smsProcessing) > 0 ||
       Boolean(activeImport);
 
     const snapshot: LiveSnapshot = {
@@ -396,6 +414,22 @@ export async function GET() {
           : null,
         createdAt: a.createdAt.toISOString(),
       })),
+      sms: {
+        campaignCount: smsCampaignCount,
+        sentToday: smsSentToday,
+        deliveredToday: smsDeliveredToday,
+        failedToday: smsFailedToday,
+        queued: smsQueued,
+        processing: smsProcessing,
+        recentMessages: recentSmsMessages.map((item) => ({
+          id: item.id,
+          campaignName: item.campaign.name,
+          maskedPhone: item.phone.replace(/\d(?=\d{4})/g, '•'),
+          status: item.status,
+          lastError: item.lastError,
+          updatedAt: item.updatedAt.toISOString(),
+        })),
+      },
     };
 
     return NextResponse.json(snapshot, {

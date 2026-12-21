@@ -69,6 +69,7 @@ export function DashboardClient() {
     inFlightDeliveries: 0, remainingActive: 0, sentLast60s: 0, etaMinutes: null,
   };
   const today = live?.today ?? { sent: 0, delivered: 0, opens: 0, clicks: 0, bounces: 0, complained: 0, unsubscribed: 0, failed: 0 };
+  const sms = live?.sms ?? { campaignCount: 0, sentToday: 0, deliveredToday: 0, failedToday: 0, queued: 0, processing: 0, recentMessages: [] };
   const totals = live?.totals ?? { campaignCount: 0, templateCount: 0, domainCount: 0, sentAll: 0, failedAll: 0, skippedAll: 0, opensAll: 0, clicksAll: 0 };
   const latestImport = live?.imports.activeJob ?? live?.imports.latestImport ?? null;
   const activeCampaigns = (live?.campaigns ?? []).filter((c) => ['SENDING', 'SCHEDULED', 'PAUSED'].includes(c.status));
@@ -115,7 +116,7 @@ export function DashboardClient() {
               <span className="eyebrow-dot" /> TABLEAU DE BORD EN TEMPS RÉEL
             </div>
             <h1>Bonjour, suivez votre espace en direct.</h1>
-            <p>Chaque envoi, quota restant, ouverture, clic et inscription s’actualise automatiquement depuis la base de données.</p>
+            <p>Suivez les campagnes e-mail et SMS, les files d’envoi, les livraisons et les interactions en temps réel.</p>
             <div className="dash-live-toolbar">
               <span className={`dash-live-pill ${connected ? 'is-live' : 'is-paused'}`}>
                 <span className={`live-dot ${connected ? 'live-dot-pulse' : 'live-dot-muted'}`} />
@@ -275,7 +276,7 @@ export function DashboardClient() {
           <span className="dash-mini-icon is-blue"><MailCheck size={16} /></span>
           <div>
             <strong><LiveNumber value={today.sent} /></strong>
-            <small>Envoyés aujourd’hui</small>
+            <small>E-mails envoyés aujourd’hui</small>
           </div>
         </div>
         <div className="dash-mini-kpi card-surface">
@@ -296,8 +297,24 @@ export function DashboardClient() {
           <span className="dash-mini-icon is-amber"><CircleAlert size={16} /></span>
           <div>
             <strong><LiveNumber value={today.bounces + today.unsubscribed + today.failed} /></strong>
-            <small>Rebonds / désinscr. / échecs</small>
+            <small>Rebonds / désinscr. / échecs e-mail</small>
           </div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-blue"><Send size={16} /></span>
+          <div><strong><LiveNumber value={sms.sentToday} /></strong><small>SMS acceptés aujourd’hui</small></div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-teal"><Check size={16} /></span>
+          <div><strong><LiveNumber value={sms.deliveredToday} /></strong><small>SMS livrés confirmés</small></div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-indigo"><Clock3 size={16} /></span>
+          <div><strong><LiveNumber value={sms.queued + sms.processing} /></strong><small>SMS en attente / traitement</small></div>
+        </div>
+        <div className="dash-mini-kpi card-surface">
+          <span className="dash-mini-icon is-amber"><CircleAlert size={16} /></span>
+          <div><strong><LiveNumber value={sms.failedToday} /></strong><small>Échecs SMS aujourd’hui</small></div>
         </div>
       </section>
 
@@ -399,6 +416,34 @@ export function DashboardClient() {
               <span>Aucun événement e-mail enregistré pour le moment. Les vrais envois, ouvertures et clics apparaîtront ici en direct.</span>
             </div>
           )}
+        </div>
+      </section>
+
+      <section className="dash-realtime-grid dash-sms-realtime">
+        <div className="card-surface dash-panel">
+          <div className="dash-panel-head">
+            <div><span className="eyebrow text-teal">SMS · FLUX TEMPS RÉEL</span><h2>Activité SMS récente</h2></div>
+            <Link href="/analytics#sms" className="text-link">Analyses SMS <ArrowUpRight size={15} /></Link>
+          </div>
+          <div className="dash-sms-summary">
+            <span>{sms.campaignCount.toLocaleString('fr-FR')} campagne(s)</span>
+            <span>{sms.queued.toLocaleString('fr-FR')} en file</span>
+            <span>{sms.failedToday.toLocaleString('fr-FR')} échec(s) aujourd’hui</span>
+          </div>
+          {sms.recentMessages.length ? <div className="dash-event-feed">
+            {sms.recentMessages.slice(0, 6).map((item) => (
+              <div key={item.id} className="dash-event-row">
+                <span className={`dash-ev-dot ${item.status === 'DELIVERED' ? 'dash-ev-open' : item.status === 'FAILED' || item.status === 'UNDELIVERED' ? 'dash-ev-failed' : 'dash-ev-sent'}`}>
+                  {item.status === 'DELIVERED' ? <Check size={13} /> : item.status === 'FAILED' || item.status === 'UNDELIVERED' ? <CircleAlert size={13} /> : <Send size={13} />}
+                </span>
+                <div className="dash-ev-body">
+                  <strong>{item.status === 'DELIVERED' ? 'Livraison confirmée' : item.status === 'SENT' ? 'Accepté par SMS.to' : item.status === 'FAILED' ? 'Échec d’envoi' : item.status === 'UNDELIVERED' ? 'Non remis' : item.status === 'PROCESSING' ? 'En cours de traitement' : 'En file d’attente'}</strong>
+                  <span>{item.maskedPhone} — <em>{item.campaignName}</em>{item.lastError ? ` · ${item.lastError}` : ''}</span>
+                </div>
+                <time className="live-tabular">{formatRelativeTimeFr(item.updatedAt, nowMs)}</time>
+              </div>
+            ))}
+          </div> : <div className="dash-empty-inline"><Activity size={18} /><span>Aucun SMS à afficher pour le moment. Les statuts acceptés et livrés apparaîtront ici.</span></div>}
         </div>
       </section>
 

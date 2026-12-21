@@ -151,6 +151,15 @@ export type LiveSnapshot = {
   };
   recentEvents: LiveEventItem[];
   recentActivity: LiveActivityItem[];
+  sms: {
+    campaignCount: number;
+    sentToday: number;
+    deliveredToday: number;
+    failedToday: number;
+    queued: number;
+    processing: number;
+    recentMessages: Array<{ id: string; campaignName: string; maskedPhone: string; status: string; lastError: string | null; updatedAt: string }>;
+  };
 };
 
 export function utcDayStart(now = new Date()): Date {

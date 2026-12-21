@@ -131,9 +131,18 @@ export function SmsAnalyzerWorkspace() {
 
         <div className="card-surface spam-card">
           {analysis ? <>
-            <div className={`spam-score-hero score-${analysis.level}`}>
+            <div className={`spam-score-hero score-${analysis.level} sms-analysis-hero`}>
               <div className="spam-score-badge"><strong>{analysis.score}</strong><span>/100 · {analysis.decision === 'send' ? 'FAIBLE RISQUE' : analysis.decision === 'review' ? 'À REVOIR' : 'REJETÉ'}</span></div>
-              <div className="spam-score-copy" style={{ flex: 1 }}><h2>{analysis.summary}</h2><p>{analysis.segments} segment(s) estimé(s), avec le texte STOP SMS ajouté si nécessaire.</p></div>
+              <div className="spam-score-copy sms-analysis-verdict">
+                <span className="eyebrow text-teal">RÉSULTAT DE L’ANALYSE</span>
+                <h2>{analysis.decision === 'send' ? 'Votre SMS peut être envoyé' : analysis.decision === 'review' ? 'Quelques points à revoir' : 'Envoi bloqué · risque élevé'}</h2>
+                <p>{analysis.summary}</p>
+              </div>
+              <div className="sms-segment-summary">
+                <span>LONGUEUR ESTIMÉE</span>
+                <strong>{analysis.segments}<small>{analysis.segments === 1 ? 'segment' : 'segments'}</small></strong>
+                <small>Texte STOP SMS inclus si nécessaire</small>
+              </div>
             </div>
             {analysis.triggersFound.length > 0 && <div className="spam-triggers">{analysis.triggersFound.map((word, index) => <span className="trigger-chip" key={`${word}-${index}`}>{word}</span>)}</div>}
             <div className="spam-checks-list">{analysis.checks.map((check) => <div key={check.id} className={`spam-check-item chk-${check.status}`}>
