@@ -36,12 +36,11 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
       if (kind === 'vonage') {
         const key = credentials.apiKey ?? process.env.VONAGE_API_KEY, secret = credentials.apiSecret ?? process.env.VONAGE_API_SECRET;
         if (!key || !secret) throw new Error('Vonage credentials are not configured.');
-        const callbackToken = createHmac('sha256', secret).update('sms-status-callback-v1').digest('hex');
-        const callback = process.env.APP_URL
-          ? new URL(`/api/webhooks/sms/${callbackToken}`, process.env.APP_URL)
-          : null;
+        // Do not send a per-message callback URL to Vonage: its legacy SMS API
+        // rejects callback URLs on some accounts with "Bad Callback Url" even
+        // when the URL is syntactically valid. Delivery receipts can be enabled
+        // separately once the Vonage account-level callback endpoint is set up.
         const payload: Record<string, string> = { api_key: key, api_secret: secret, to: to.replace(/^\+/, ''), from: senderId, text: body };
-        if (callback) payload.callback = callback.toString();
         const r = await fetch('https://rest.nexmo.com/sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000) });
         const j = await r.json() as { messages?: { 'message-id'?: string; status?: string; 'error-text'?: string }[] };
         const msg = j.messages?.[0]; if (!r.ok || !msg?.['message-id'] || msg.status !== '0') throw new Error(msg?.['error-text'] ?? 'Vonage send failed.');
