@@ -8,6 +8,7 @@ describe('SMS utilities', () => {
   });
   it('classifies permanent Vonage configuration/credit errors', () => {
     expect(isPermanentSmsSendError(new Error('Invalid sender'))).toBe(true);
+    expect(isPermanentSmsSendError(new Error('Bad Callback Url :: Unparseable URL'))).toBe(true);
     expect(isPermanentSmsSendError(new Error('temporarily unavailable'))).toBe(false);
   });
   it('sends Vonage SMS with the configured credentials and normalizes recipient number', async () => {
@@ -30,9 +31,11 @@ describe('SMS utilities', () => {
       const request = mock.mock.calls[0]?.[1] as RequestInit;
       const payload = JSON.parse(String(request.body)) as { callback: string };
       const callback = new URL(payload.callback);
-      expect(callback.origin + callback.pathname).toBe('https://app.example.test/api/webhooks/sms');
-      expect(verifyVonageWebhookToken(callback.searchParams.get('token'), 'secret')).toBe(true);
-      expect(verifyVonageWebhookToken(callback.searchParams.get('token'), 'wrong-secret')).toBe(false);
+      expect(callback.origin).toBe('https://app.example.test');
+      expect(callback.pathname).toMatch(/^\/api\/webhooks\/sms\/[a-f0-9]{64}$/);
+      const token = callback.pathname.split('/').at(-1) ?? null;
+      expect(verifyVonageWebhookToken(token, 'secret')).toBe(true);
+      expect(verifyVonageWebhookToken(token, 'wrong-secret')).toBe(false);
     } finally {
       if (oldAppUrl === undefined) delete process.env.APP_URL; else process.env.APP_URL = oldAppUrl;
       vi.unstubAllGlobals();

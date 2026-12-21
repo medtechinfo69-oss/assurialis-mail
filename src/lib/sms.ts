@@ -26,7 +26,7 @@ export async function getConfiguredSmsProvider() {
 
 export function isPermanentSmsSendError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error ?? '');
-  return /invalid|not authorized|insufficient credit|invalid sender/i.test(message);
+  return /invalid|not authorized|insufficient credit|invalid sender|bad callback url/i.test(message);
 }
 
 
@@ -36,8 +36,10 @@ export function createSmsProvider(kind = process.env.SMS_PROVIDER ?? 'generic', 
       if (kind === 'vonage') {
         const key = credentials.apiKey ?? process.env.VONAGE_API_KEY, secret = credentials.apiSecret ?? process.env.VONAGE_API_SECRET;
         if (!key || !secret) throw new Error('Vonage credentials are not configured.');
-        const callback = process.env.APP_URL ? new URL('/api/webhooks/sms', process.env.APP_URL) : null;
-        if (callback) callback.searchParams.set('token', createHmac('sha256', secret).update('sms-status-callback-v1').digest('hex'));
+        const callbackToken = createHmac('sha256', secret).update('sms-status-callback-v1').digest('hex');
+        const callback = process.env.APP_URL
+          ? new URL(`/api/webhooks/sms/${callbackToken}`, process.env.APP_URL)
+          : null;
         const payload: Record<string, string> = { api_key: key, api_secret: secret, to: to.replace(/^\+/, ''), from: senderId, text: body };
         if (callback) payload.callback = callback.toString();
         const r = await fetch('https://rest.nexmo.com/sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000) });

@@ -6,19 +6,13 @@ import { createSmsProvider, getConfiguredSmsProvider, isStop, verifySmsWebhook, 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function constantTimeMatch(expected: string, actual: string | null) {
-  if (!actual) return false;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(actual);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 async function processWebhook(req: NextRequest, method: 'GET' | 'POST') {
   const configured = await getConfiguredSmsProvider();
   let body: Record<string, unknown>;
   let raw = '';
   const requestUrl = new URL(req.url);
-  const token = requestUrl.searchParams.get('token');
+  const pathToken = requestUrl.pathname.split('/').filter(Boolean).at(-1) ?? null;
+  const token = requestUrl.searchParams.get('token') ?? (pathToken === 'sms' ? null : pathToken);
 
   if (method === 'GET') {
     body = Object.fromEntries(requestUrl.searchParams.entries());
