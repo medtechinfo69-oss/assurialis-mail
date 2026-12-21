@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, MessageSquareText, Send, Trash2 } from 'lucide-react';
@@ -138,7 +139,7 @@ export default function SmsPage() {
     <section className="sms-page">
       <header className="page-heading sms-page-heading">
         <div><p className="eyebrow">MESSAGERIE · SMS</p><h1>Campagnes SMS</h1><p>Envoyez uniquement aux contacts consentants, suivez la livraison et respectez STOP.</p></div>
-        <span className={`sms-provider-pill ${providerReady ? 'is-ready' : 'is-pending'}`}><i />{providerReady ? 'SMS.to configuré' : 'Configuration requise'}</span>
+        <div className="heading-actions"><span className={`sms-provider-pill ${providerReady ? 'is-ready' : 'is-pending'}`}><i />{providerReady ? 'SMS.to configuré' : 'Configuration requise'}</span><Link href="/sms-analyzer" className="button-secondary">Analyser un SMS</Link></div>
       </header>
       <div className="sms-metrics-grid" aria-label="Synthèse des campagnes SMS">
         <article className="sms-metric-card"><span className="sms-metric-icon metric-teal"><MessageSquareText size={17} /></span><div><strong>{summary.campaigns.toLocaleString('fr-FR')}</strong><small>Campagnes</small></div></article>

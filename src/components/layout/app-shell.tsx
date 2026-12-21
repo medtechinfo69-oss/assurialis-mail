@@ -7,7 +7,7 @@ import { signOut } from 'next-auth/react';
 import { useState } from 'react';
 import {
   BarChart3, ChevronDown, CircleHelp, ContactRound, FileText, LayoutDashboard,
-  LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, X, Zap, MessageSquare,
+  LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, ShieldCheck, X, Zap, MessageSquare,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
 import { useLiveOptional } from '@/components/live/live-provider';
@@ -17,6 +17,7 @@ const navigation = [
   { label: 'Contacts', href: '/contacts', icon: ContactRound },
   { label: 'Campagnes', href: '/campaigns', icon: Send },
   { label: 'SMS', href: '/sms', icon: MessageSquare },
+  { label: 'Analyse SMS', href: '/sms-analyzer', icon: ShieldCheck },
   { label: 'Comptes d’envoi', href: '/settings', icon: MailPlus },
   { label: 'Modèles', href: '/templates', icon: FileText },
   { label: 'Score spam', href: '/spam-checker', icon: ShieldAlert },
@@ -35,7 +36,7 @@ export function AppShell({ children, userEmail, userName }: { children: React.Re
     ? new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(liveCtx.lastUpdatedAt)
     : null;
 
-  const active = navigation.find((item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href)));
+  const active = navigation.find((item) => pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`)));
   const displayName = userName?.trim() || userEmail.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Administrateur';
   const sideContent = (
     <>

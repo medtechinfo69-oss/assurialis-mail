@@ -190,7 +190,7 @@ Ne pas lancer de campagne réelle avant que la migration Phase 4 soit appliquée
 
 Les campagnes SMS utilisent SMS.to ainsi que les listes/contacts et la table commune de suppressions. Chaque destinataire doit avoir un numéro E.164 et une preuve de consentement SMS. Le formulaire permet une audience par liste ou sélection individuelle. Voir le guide [SMS.to + Brevo](docs/providers-smsto-brevo.md).
 
-- Enregistrez la clé API SMS.to dans Campagnes SMS; elle est chiffrée côté serveur. Vérifiez le solde, les tarifs, les pays autorisés et le Sender ID dans votre compte.
+- Enregistrez la clé API SMS.to dans Campagnes SMS; elle est chiffrée côté serveur. Vérifiez le solde, les tarifs, les pays autorisés et le Sender ID dans votre compte. Le menu **Analyse SMS** évalue les risques heuristiques et permet d’envoyer au contact choisi uniquement après consentement et confirmation explicite.
 - Configurez une clé API Transactional Email Brevo dans Paramètres → comptes d'envoi; vérifiez/validez l'adresse expéditeur dans Brevo.
 - Le endpoint `/api/cron/sms-send` exige `CRON_SECRET` et réévalue consentement/suppressions avant envoi. `SENT` confirme l'acceptation API, pas la livraison réelle; configurez un callback SMS.to séparément pour suivre les accusés de réception.
 - Les tests automatisés ne déclenchent aucun envoi réel.
