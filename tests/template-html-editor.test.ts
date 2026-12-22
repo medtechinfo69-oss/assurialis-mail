@@ -70,13 +70,20 @@ describe('Template Studio Pro — Free HTML & Rich Blocks', () => {
     const email = renderCampaignEmail({
       subject: 'Info', preheader: '',
       blocks: [
-        { id: 'campaign-brand', type: 'brand', text: 'Mon Assurialis {{prenom}}' },
-        { id: 'body', type: 'paragraph', text: 'Message principal' },
+        { id: 'campaign-brand', type: 'brand', text: 'Mon Assurialis {{prenom}}', bgColor: '#334455', color: '#fefefe', align: 'center', fontSize: 22 },
+        { id: 'body', type: 'paragraph', text: 'Message principal', color: '#123456', align: 'right', fontSize: 19 },
+
         { id: 'hero', type: 'image', url: 'https://assurialis-mail.vercel.app/api/campaign-assets/01234567-89ab-cdef-0123-456789abcdef', alt: 'Visuel', linkUrl: 'https://example.com/offre' },
-        { id: 'legal-footer', type: 'footer', text: 'Assurialis · {{prenom}}\nTexte légal modifié' },
+        { id: 'legal-footer', type: 'footer', text: 'Assurialis · {{prenom}}\nTexte légal modifié', bgColor: '#eeeeee', color: '#555555', align: 'center', fontSize: 14 }
       ],
     }, { contact: { prenom: '<Camille>', nom: 'Martin', email: 'c@example.com' }, unsubscribeUrl: 'https://example.com/unsubscribe?token=abc' });
     expect(email.html).toContain('Mon Assurialis &lt;Camille&gt;');
+    expect(email.html).toContain('background:#334455;color:#fefefe');
+    expect(email.html).toContain('font-size:22px');
+    expect(email.html).toContain('font-size:19px');
+    expect(email.html).toContain('text-align:right');
+    expect(email.html).toContain('background:#eeeeee;color:#555555');
+    expect(email.html).toContain('font-size:14px;line-height:1.7;text-align:center');
     expect(email.html).toContain('href="https://example.com/offre"');
     expect(email.html).toContain('Assurialis · &lt;Camille&gt;<br>Texte légal modifié');
     expect(email.html).toContain('href="https://example.com/unsubscribe?token=abc"');

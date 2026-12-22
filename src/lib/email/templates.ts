@@ -1,15 +1,15 @@
 export type BlockAlign = 'left' | 'center' | 'right';
 
 export type EmailTemplateBlock =
-  | { id: string; type: 'heading'; text: string; color?: string; align?: BlockAlign }
-  | { id: string; type: 'paragraph'; text: string; color?: string; align?: BlockAlign }
+  | { id: string; type: 'heading'; text: string; color?: string; align?: BlockAlign; fontSize?: number }
+  | { id: string; type: 'paragraph'; text: string; color?: string; align?: BlockAlign; fontSize?: number }
   | { id: string; type: 'button'; text: string; url: string; bgColor?: string; textColor?: string; align?: BlockAlign }
   | { id: string; type: 'image'; url: string; alt: string; linkUrl?: string; widthPct?: number; align?: BlockAlign }
   | { id: string; type: 'spacer'; height: number }
   | { id: string; type: 'html'; html: string }
   | { id: string; type: 'divider' }
-  | { id: string; type: 'footer'; text: string }
-  | { id: string; type: 'brand'; text: string };
+  | { id: string; type: 'footer'; text: string; color?: string; bgColor?: string; linkColor?: string; align?: BlockAlign; fontSize?: number; padding?: number }
+  | { id: string; type: 'brand'; text: string; color?: string; bgColor?: string; linkColor?: string; align?: BlockAlign; fontSize?: number; padding?: number };
 
 export type TemplateContact = { prenom: string; nom: string; email: string };
 
@@ -303,12 +303,14 @@ export function renderBlockHtml(
   if (block.type === 'heading') {
     const color = safeHexColor(block.color, '#0b2a5b');
     const align = safeAlign(block.align);
-    return `<h1 style="margin:0 0 18px;color:${color};font-family:Arial,sans-serif;font-size:24px;line-height:1.3;text-align:${align}">${textWithPersonalization(block.text, contact)}</h1>`;
+    const fontSize = Math.min(48, Math.max(16, Math.round(block.fontSize ?? 24)));
+    return `<h1 style="margin:0 0 18px;color:${color};font-family:Arial,sans-serif;font-size:${fontSize}px;line-height:1.3;text-align:${align}">${textWithPersonalization(block.text, contact)}</h1>`;
   }
   if (block.type === 'paragraph') {
     const color = safeHexColor(block.color, '#42536a');
     const align = safeAlign(block.align);
-    return `<p style="margin:0 0 16px;color:${color};font-family:Arial,sans-serif;font-size:15.5px;line-height:1.65;text-align:${align}">${textWithPersonalization(block.text, contact)}</p>`;
+    const fontSize = Math.min(32, Math.max(12, Math.round(block.fontSize ?? 16)));
+    return `<p style="margin:0 0 16px;color:${color};font-family:Arial,sans-serif;font-size:${fontSize}px;line-height:1.65;text-align:${align}">${textWithPersonalization(block.text, contact)}</p>`;
   }
   if (block.type === 'footer' || block.type === 'brand') return '';
   if (block.type === 'divider') {

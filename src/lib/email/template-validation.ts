@@ -20,6 +20,7 @@ const headingSchema = z.object({
   text: personalizedText(600).min(1),
   color: hexColor,
   align: alignSchema,
+  fontSize: z.number().int().min(16).max(48).optional(),
 });
 
 const paragraphSchema = z.object({
@@ -28,6 +29,7 @@ const paragraphSchema = z.object({
   text: personalizedText(3000).min(1),
   color: hexColor,
   align: alignSchema,
+  fontSize: z.number().int().min(12).max(32).optional(),
 });
 
 const buttonSchema = z.object({
