@@ -24,9 +24,6 @@
     },
     "src/app/api/**/*.ts": {
       "maxDuration": 30
-    },
-    "src/app/api/cron/sms-send/route.ts": {
-      "maxDuration": 60
     }
   },
   "schedules": {
@@ -42,11 +39,6 @@
     },
     "campaign-dispatch": {
       "path": "/api/cron/campaign-dispatch",
-      "schedule": "*/15 * * * *",
-      "requestMethod": "GET"
-    },
-    "sms-send": {
-      "path": "/api/cron/sms-send",
       "schedule": "*/15 * * * *",
       "requestMethod": "GET"
     }

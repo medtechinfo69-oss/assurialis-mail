@@ -14,8 +14,6 @@ const contactInput = z.object({
   status: z.enum(['ACTIVE', 'UNSUBSCRIBED', 'BOUNCED', 'COMPLAINED']).default('ACTIVE'),
   consentSource: z.string().trim().max(160).optional().nullable(),
   consentAt: z.string().datetime().optional().nullable(),
-  consentTextVersion: z.string().trim().max(120).optional().nullable(),
-  phone: z.string().trim().max(20).optional().nullable(),
   tagNames: z.array(z.string().trim().min(1).max(64)).max(20).default([]),
   listIds: z.array(z.string().min(1)).max(20).default([]),
 });
@@ -66,8 +64,6 @@ export async function GET(request: NextRequest) {
         status: true,
         consentSource: true,
         consentAt: true,
-        consentTextVersion: true,
-        phone: true,
         engagementScore: true,
         isRoleAddress: true,
         mxStatus: true,
@@ -146,8 +142,6 @@ export async function POST(request: NextRequest) {
     const body = contactInput.parse(await request.json());
     const email = normalizeEmail(body.email);
     if (!isValidEmail(email)) return NextResponse.json({ error: 'Format d’adresse e-mail invalide.' }, { status: 422 });
-    const phone = body.phone?.trim() || null;
-    if (phone && !/^\+[1-9]\d{7,14}$/.test(phone)) return NextResponse.json({ error: 'Le téléphone doit être au format international E.164, par exemple +21612345678.' }, { status: 422 });
     if (body.status === 'ACTIVE' && (!body.consentSource?.trim() || !body.consentAt)) {
       return NextResponse.json({ error: 'Pour un contact actif, indiquez la source et la date du consentement.' }, { status: 422 });
     }
@@ -165,8 +159,6 @@ export async function POST(request: NextRequest) {
           status: body.status,
           consentSource: body.consentSource?.trim() || null,
           consentAt: body.consentAt ? new Date(body.consentAt) : null,
-          consentTextVersion: body.consentTextVersion?.trim() || null,
-          phone,
           isRoleAddress: isRoleAddress(email),
           mxStatus: 'NOT_CHECKED',
           tags: { create: tags.map((tag) => ({ tag: { connect: { id: tag.id } } })) },

@@ -161,8 +161,6 @@ model Contact {
   status             ContactStatus       @default(ACTIVE)
   consentSource      String?             @db.VarChar(160)
   consentAt          DateTime?
-  consentTextVersion String?             @db.VarChar(120)
-  phone              String?             @map("phoneNumber") @db.VarChar(20)
   engagementScore    Int                 @default(0)
   isRoleAddress      Boolean             @default(false)
   mxStatus           MxStatus            @default(NOT_CHECKED)
@@ -596,74 +594,8 @@ model ActivityLog {
   @@map("activity_logs")
 }
 
-enum SmsCampaignStatus {
-  DRAFT
-  SCHEDULED
-  SENDING
-  PAUSED
-  COMPLETED
-  FAILED
-}
-
-enum SmsDeliveryStatus {
-  QUEUED
-  PROCESSING
-  SENT
-  DELIVERED
-  FAILED
-  UNDELIVERED
-  SUPPRESSED
-}
-
 enum SuppressionChannel {
   EMAIL
-  SMS
-}
-
-model SmsCampaign {
-  id             String            @id @default(cuid())
-  name           String            @db.VarChar(160)
-  message        String            @db.VarChar(2000)
-  senderId       String            @db.VarChar(11)
-  provider       String            @default("twilio") @db.VarChar(40)
-  prepareCursorId String?
-  prepareDone    Boolean           @default(false)
-  listId         String?
-  status         SmsCampaignStatus @default(DRAFT)
-  scheduledAt    DateTime?
-  totalCount     Int               @default(0)
-  sentCount      Int               @default(0)
-  deliveredCount Int               @default(0)
-  failedCount    Int               @default(0)
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  messages       SmsMessage[]
-  @@index([status, scheduledAt])
-  @@map("sms_campaigns")
-}
-
-model SmsMessage {
-  id                String            @id @default(cuid())
-  campaignId        String
-  contactId         String
-  phone             String            @map("phoneNumber") @db.VarChar(20)
-  body              String            @db.VarChar(2000)
-  status            SmsDeliveryStatus @default(QUEUED)
-  provider          String            @db.VarChar(40)
-  providerId        String?           @map("providerMessageId") @db.VarChar(255)
-  segments          Int               @default(1)
-  attempts          Int               @default(0)
-  nextAttemptAt     DateTime          @default(now())
-  lastError         String?           @map("error") @db.VarChar(500)
-  sentAt            DateTime?
-  deliveredAt       DateTime?
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
-  campaign          SmsCampaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  @@unique([campaignId, contactId])
-  @@index([campaignId, status, createdAt])
-  @@index([phone, status])
-  @@map("sms_messages")
 }
 
 model SuppressionEntry {

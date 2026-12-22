@@ -7,8 +7,6 @@ export type ContactView = {
   status: ContactStatusValue;
   consentSource: string | null;
   consentAt: string | null;
-  consentTextVersion?: string | null;
-  phone?: string | null;
   engagementScore: number;
   isRoleAddress: boolean;
   mxStatus: 'VALID' | 'INVALID' | 'UNKNOWN' | 'NOT_CHECKED';

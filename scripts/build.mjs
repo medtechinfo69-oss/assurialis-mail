@@ -11,17 +11,7 @@ if (!isPreview) {
     console.error('Production build requires DATABASE_URL and DIRECT_URL to run Prisma migrations.');
     process.exit(1);
   }
-  if (isProduction) {
-    const status = spawnSync(npmExec, ['prisma', 'migrate', 'status'], { encoding: 'utf8', env: process.env });
-    const statusText = `${status.stdout ?? ''}\n${status.stderr ?? ''}`;
-    const blockedSmsMigration = '20261218100000_sms_providers_compliance';
-    if (statusText.includes(blockedSmsMigration) && /failed migration|migration.*failed/i.test(statusText)) {
-      console.warn(`Resolving the previously failed, partially-applied ${blockedSmsMigration} as rolled back before its idempotent retry.`);
-      const resolve = spawnSync(npmExec, ['prisma', 'migrate', 'resolve', '--rolled-back', blockedSmsMigration], { stdio: 'inherit', env: process.env });
-      if (resolve.error) throw resolve.error;
-      if (resolve.status !== 0) process.exit(resolve.status ?? 1);
-    }
-  }
+
   const migrate = spawnSync(npmExec, ['prisma', 'migrate', 'deploy'], { stdio: 'inherit', env: process.env });
   if (migrate.error) throw migrate.error;
   if (migrate.status !== 0) process.exit(migrate.status ?? 1);

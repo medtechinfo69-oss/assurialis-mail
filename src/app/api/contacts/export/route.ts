@@ -28,10 +28,10 @@ export async function GET(request: NextRequest) {
   if (listId) where.lists = { some: { listId } };
   const contacts = await prisma.contact.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100000, include: { tags: { include: { tag: true } } } });
   const matrix: unknown[][] = [
-    ['email', 'prenom', 'nom', 'telephone_e164', 'statut', 'consentement_source', 'consentement_date', 'version_consentement_sms', 'score_engagement', 'adresse_de_role', 'tags'],
+    ['email', 'prenom', 'nom', 'statut', 'consentement_source', 'consentement_date', 'score_engagement', 'adresse_de_role', 'tags'],
     ...contacts.map((contact) => [
-      contact.email, contact.prenom, contact.nom, contact.phone ?? '', contact.status,
-      contact.consentSource ?? '', contact.consentAt?.toISOString() ?? '', contact.consentTextVersion ?? '', contact.engagementScore,
+      contact.email, contact.prenom, contact.nom, contact.status,
+      contact.consentSource ?? '', contact.consentAt?.toISOString() ?? '', contact.engagementScore,
       contact.isRoleAddress ? 'oui' : 'non', contact.tags.map(({ tag: item }) => item.name).join('|'),
     ]),
   ];

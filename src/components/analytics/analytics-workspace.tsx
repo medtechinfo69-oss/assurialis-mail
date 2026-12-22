@@ -64,7 +64,6 @@ import {
   type TimeSeriesPoint,
 } from '@/lib/analytics';
 import type { EmailTemplateBlock } from '@/lib/email/templates';
-import { SmsAnalyticsPanel } from '@/components/sms/sms-analytics-panel';
 
 type CampaignOption = {
   id: string;
@@ -331,8 +330,6 @@ export function AnalyticsWorkspace() {
           </button>
         </div>
       </div>
-
-      <SmsAnalyticsPanel />
 
       {/* Filters bar */}
       <div className="analytics-toolbar card-surface no-print">

@@ -7,7 +7,7 @@ import { signOut } from 'next-auth/react';
 import { useState } from 'react';
 import {
   BarChart3, CircleHelp, ContactRound, FileText, LayoutDashboard,
-  LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, ShieldCheck, X, Zap, MessageSquare,
+  LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, ShieldCheck, X, Zap,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
 import { useLiveOptional } from '@/components/live/live-provider';
@@ -16,8 +16,6 @@ const navigation = [
   { label: 'Tableau de bord', href: '/dashboard', icon: LayoutDashboard },
   { label: 'Contacts', href: '/contacts', icon: ContactRound },
   { label: 'Campagnes', href: '/campaigns', icon: Send },
-  { label: 'SMS', href: '/sms', icon: MessageSquare },
-  { label: 'Analyse SMS', href: '/sms-analyzer', icon: ShieldCheck },
   { label: 'Comptes d’envoi', href: '/settings', icon: MailPlus },
   { label: 'Modèles', href: '/templates', icon: FileText },
   { label: 'Score spam', href: '/spam-checker', icon: ShieldAlert },
