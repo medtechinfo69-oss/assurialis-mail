@@ -35,7 +35,7 @@ export async function GET(request: Request) {
     }
   }
 
-  const orphanAssets = await prisma.uploadedAsset.findMany({ where: { createdAt: { lt: cutoff } }, take: 250, orderBy: { createdAt: 'asc' } });
+  const orphanAssets = await prisma.uploadedAsset.findMany({ where: { createdAt: { lt: cutoff }, NOT: { path: { startsWith: 'campaign-assets/' } } }, take: 250, orderBy: { createdAt: 'asc' } });
   let deletedOrphans = 0;
   for (const asset of orphanAssets) {
     const jobExists = await prisma.importJob.findFirst({ where: { sourcePath: asset.path }, select: { id: true } });
@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     }
   }
 
-  const staleParts = await prisma.importBlobPart.deleteMany({ where: { createdAt: { lt: cutoff } } });
+  const staleParts = await prisma.importBlobPart.deleteMany({ where: { createdAt: { lt: cutoff }, NOT: { path: { startsWith: 'campaign-assets/' } } } });
   return NextResponse.json({
     ok: true,
     scanned: staleJobs.length,

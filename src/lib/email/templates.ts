@@ -8,7 +8,8 @@ export type EmailTemplateBlock =
   | { id: string; type: 'spacer'; height: number }
   | { id: string; type: 'html'; html: string }
   | { id: string; type: 'divider' }
-  | { id: string; type: 'footer'; text: string };
+  | { id: string; type: 'footer'; text: string }
+  | { id: string; type: 'brand'; text: string };
 
 export type TemplateContact = { prenom: string; nom: string; email: string };
 
@@ -201,6 +202,16 @@ export function isSafeHttpsUrl(value: string) {
   }
 }
 
+export function isSafeImageUrl(value: string) {
+  if (isSafeHttpsUrl(value)) return true;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 export function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -299,7 +310,7 @@ export function renderBlockHtml(
     const align = safeAlign(block.align);
     return `<p style="margin:0 0 16px;color:${color};font-family:Arial,sans-serif;font-size:15.5px;line-height:1.65;text-align:${align}">${textWithPersonalization(block.text, contact)}</p>`;
   }
-  if (block.type === 'footer') return '';
+  if (block.type === 'footer' || block.type === 'brand') return '';
   if (block.type === 'divider') {
     return '<hr style="height:1px;margin:22px 0;border:0;background:#e3ebf3">';
   }
@@ -310,14 +321,14 @@ export function renderBlockHtml(
   if (block.type === 'image') {
     const align = safeAlign(block.align);
     const widthPct = Math.min(100, Math.max(20, Math.round(Number(block.widthPct) || 100)));
-    if (!block.url.trim() || !isSafeHttpsUrl(block.url)) {
+    if (!block.url.trim() || !isSafeImageUrl(block.url)) {
       return `<div style="margin:12px 0;padding:18px;border:1.5px dashed #cbd8e6;border-radius:10px;text-align:center;color:#607691;font-family:Arial,sans-serif;font-size:13px">Image (ajoutez une URL HTTPS valide)</div>`;
     }
     const imgSrc = escapeHtml(new URL(block.url.trim()).toString());
     const alt = escapeHtml(block.alt || '');
     const imgTag = `<img src="${imgSrc}" alt="${alt}" style="display:inline-block;width:${widthPct}%;max-width:100%;height:auto;border:0;border-radius:8px">`;
     const wrapped = block.linkUrl?.trim() && isSafeHttpsUrl(block.linkUrl)
-      ? `<a href="${escapeHtml(options?.preview ? '#preview' : new URL(block.linkUrl.trim()).toString())}" style="text-decoration:none">${imgTag}</a>`
+      ? `<a href="${escapeHtml(options?.preview ? '#preview' : (options?.resolveButtonHref?.(block.id, block.linkUrl) ?? new URL(block.linkUrl.trim()).toString()))}" style="text-decoration:none">${imgTag}</a>`
       : imgTag;
     return `<div style="margin:12px 0 18px;text-align:${align}">${wrapped}</div>`;
   }

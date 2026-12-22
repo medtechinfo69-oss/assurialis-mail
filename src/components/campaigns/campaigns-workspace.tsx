@@ -135,6 +135,7 @@ function blockName(block: EmailTemplateBlock['type']) {
   if (block === 'spacer') return 'Espace';
   if (block === 'html') return 'HTML libre';
   if (block === 'footer') return 'Pied de page';
+  if (block === 'brand') return 'Marque / en-tête';
   return 'Séparateur';
 }
 
@@ -183,6 +184,7 @@ export function CampaignsWorkspace() {
   const [sampleContact, setSampleContact] = useState<TemplateContact>(SAMPLE_CONTACT);
   const [previewMobile, setPreviewMobile] = useState(false);
   const [deliverabilityBusy, setDeliverabilityBusy] = useState(false);
+  const [uploadingImageId, setUploadingImageId] = useState<string | null>(null);
   const [deliverability, setDeliverability] = useState<{ analysis?: { score: number; grade: string; summary: string; checks: { label: string; status: string; detail: string; suggestion: string | null }[] }; senderDns?: { domain: string; mx: boolean | null; spf: boolean | null; dmarc: boolean | null; notes: string[] } | null } | null>(null);
   const { live, refresh: refreshLive } = useLive();
   const prevLiveSigRef = useRef<string | null>(null);
@@ -288,6 +290,7 @@ export function CampaignsWorkspace() {
       name: 'Nouvelle campagne', subject: '', preheader: '', senderId: '', smtpAccountId: '',
       templateId: '', templateName: '', audience: { type: 'all' },
       blocks: [
+        { id: newBlockId(), type: 'brand', text: 'ASSURIALIS' },
         { id: newBlockId(), type: 'heading', text: 'Votre titre' },
         { id: newBlockId(), type: 'paragraph', text: 'Rédigez votre message ici.' },
         { id: newBlockId(), type: 'footer', text: 'Assurialis · L’assurance en toute confiance.\nVous recevez cette communication après avoir donné votre consentement.' },
@@ -305,6 +308,7 @@ export function CampaignsWorkspace() {
         if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible d’ouvrir le brouillon.');
         const item = payload.campaign as CampaignDetail;
         const blocks = Array.isArray(item.content) ? item.content as EmailTemplateBlock[] : [];
+        if (!blocks.some((block) => block.type === 'brand')) blocks.unshift({ id: 'brand-name', type: 'brand', text: 'ASSURIALIS' });
         if (!blocks.some((block) => block.type === 'footer')) blocks.push({ id: 'footer-legal', type: 'footer', text: 'Assurialis · L’assurance en toute confiance.\nVous recevez cette communication après avoir donné votre consentement.' });
         setDraft({
           name: item.name,
@@ -377,14 +381,27 @@ export function CampaignsWorkspace() {
               ? { id: newBlockId(), type, height: 24 }
               : type === 'html'
                 ? { id: newBlockId(), type, html: '<p style="font-family:Arial,sans-serif;color:#162b47">Votre bloc HTML personnalisé…</p>' }
-                : type === 'footer'
-                  ? { id: newBlockId(), type, text: '' }
+                : (type === 'footer' || type === 'brand')
+                  ? { id: newBlockId(), type, text: type === 'brand' ? 'ASSURIALIS' : '' }
                   : { id: newBlockId(), type };
     setDraft((current) => current ? { ...current, blocks: [...current.blocks, block] } : current);
   }
 
   function removeBlock(index: number) {
     setDraft((current) => current ? { ...current, blocks: current.blocks.filter((_, blockIndex) => blockIndex !== index) } : current);
+  }
+
+  async function uploadCampaignImage(index: number, file: File) {
+    setUploadingImageId(draft?.blocks[index]?.id ?? null);
+    try {
+      const form = new FormData(); form.append('image', file);
+      const response = await fetch('/api/campaign-assets/upload', { method: 'POST', body: form });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Téléversement de l’image impossible.');
+      updateBlock(index, { url: payload.url, alt: payload.alt || file.name });
+      toast.success('Image ajoutée au brouillon.');
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Téléversement impossible.'); }
+    finally { setUploadingImageId(null); }
   }
 
   async function checkDeliverability() {
@@ -665,13 +682,14 @@ export function CampaignsWorkspace() {
               <div className="campaign-section-title"><div><span className="eyebrow text-teal">03 · CORPS</span><h2>Blocs du message</h2><p>Blocs visuels ou HTML libre sécurisé (les scripts sont filtrés automatiquement) ; liens HTTPS recommandés.</p></div><FileText size={18} /></div>
               <div className="campaign-block-list">
                 {draft.blocks.map((block, index) => <article className="campaign-block-card" key={block.id}>
-                  <div className="campaign-block-head"><span className="campaign-block-index">{String(index + 1).padStart(2, '0')}</span><strong>{blockName(block.type)}</strong><div className="campaign-block-actions"><button type="button" disabled={index === 0} onClick={() => moveBlock(index, -1)} title="Monter" aria-label="Monter le bloc"><ArrowUp size={13} /></button><button type="button" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} title="Descendre" aria-label="Descendre le bloc"><ArrowDown size={13} /></button>{block.type !== 'footer' && <button type="button" onClick={() => removeBlock(index)} title="Supprimer" aria-label="Supprimer le bloc"><Trash2 size={13} /></button>}</div></div>
+                  <div className="campaign-block-head"><span className="campaign-block-index">{String(index + 1).padStart(2, '0')}</span><strong>{blockName(block.type)}</strong><div className="campaign-block-actions"><button type="button" disabled={index === 0} onClick={() => moveBlock(index, -1)} title="Monter" aria-label="Monter le bloc"><ArrowUp size={13} /></button><button type="button" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} title="Descendre" aria-label="Descendre le bloc"><ArrowDown size={13} /></button>{block.type !== 'footer' && block.type !== 'brand' && <button type="button" onClick={() => removeBlock(index)} title="Supprimer" aria-label="Supprimer le bloc"><Trash2 size={13} /></button>}</div></div>
                   {block.type === 'heading' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Titre</label><textarea id={`campaign-block-${block.id}`} rows={2} maxLength={600} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'paragraph' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Texte</label><textarea id={`campaign-block-${block.id}`} rows={4} maxLength={3000} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'button' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-button-text-${block.id}`}>Libellé</label><input id={`campaign-button-text-${block.id}`} maxLength={120} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-button-url-${block.id}`}>Lien HTTPS · facultatif</label><input id={`campaign-button-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div></div>}
-                  {block.type === 'image' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-img-url-${block.id}`}>URL image HTTPS</label><input id={`campaign-img-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-img-alt-${block.id}`}>Texte alternatif</label><input id={`campaign-img-alt-${block.id}`} maxLength={240} value={block.alt} onChange={(event) => updateBlock(index, { alt: event.target.value })} /></div></div>}
+                  {block.type === 'image' && <div className="campaign-image-fields"><div className="form-field"><label htmlFor={`campaign-img-file-${block.id}`}>Téléverser une image</label><input id={`campaign-img-file-${block.id}`} type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={uploadingImageId === block.id} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadCampaignImage(index, file); event.currentTarget.value = ''; }} /><small>JPG, PNG, WebP ou GIF · 2 Mo maximum.</small>{uploadingImageId === block.id && <small>Envoi de l’image…</small>}</div><div className="form-field"><label htmlFor={`campaign-img-alt-${block.id}`}>Texte alternatif</label><input id={`campaign-img-alt-${block.id}`} maxLength={240} value={block.alt} onChange={(event) => updateBlock(index, { alt: event.target.value })} /></div><div className="form-field campaign-field-wide"><label htmlFor={`campaign-img-link-${block.id}`}>Lien au clic (facultatif, HTTPS)</label><input id={`campaign-img-link-${block.id}`} type="url" maxLength={2048} value={block.linkUrl ?? ''} placeholder="https://…" onChange={(event) => updateBlock(index, { linkUrl: event.target.value })} /></div><div className="form-field campaign-field-wide"><label htmlFor={`campaign-img-url-${block.id}`}>Ou utiliser une URL d’image HTTPS</label><input id={`campaign-img-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div></div>}
                   {block.type === 'spacer' && <div className="form-field"><label htmlFor={`campaign-spacer-${block.id}`}>Hauteur (px) : {block.height} px</label><input id={`campaign-spacer-${block.id}`} type="range" min={8} max={96} step={4} value={block.height} onChange={(event) => updateBlock(index, { height: Number(event.target.value) })} /></div>}
                   {block.type === 'html' && <div className="form-field"><label htmlFor={`campaign-html-${block.id}`}>Code HTML libre <small>· scripts filtrés automatiquement</small></label><textarea id={`campaign-html-${block.id}`} className="tpl-code-editor" rows={7} maxLength={20000} spellCheck={false} value={block.html} onChange={(event) => updateBlock(index, { html: event.target.value })} /></div>}
+                  {block.type === 'brand' && <div className="form-field"><label htmlFor={`campaign-brand-${block.id}`}>Nom affiché dans l’en-tête</label><input id={`campaign-brand-${block.id}`} maxLength={80} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'footer' && <div className="form-field"><label htmlFor={`campaign-footer-${block.id}`}>Texte légal du pied de page</label><textarea id={`campaign-footer-${block.id}`} rows={3} maxLength={1000} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /><small>Le lien de désinscription reste ajouté automatiquement et ne peut pas être supprimé.</small></div>}
                   {block.type === 'divider' && <p className="campaign-divider-hint">Séparateur discret entre deux sections.</p>}
                 </article>)}

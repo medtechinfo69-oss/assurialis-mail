@@ -14,7 +14,8 @@ function personalizedText(max: number) {
   });
 }
 
-const campaignFooterSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('footer'), text: personalizedText(1000) });
+const campaignMetaSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('footer'), text: personalizedText(1000) });
+const campaignBrandSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('brand'), text: personalizedText(80).min(1) });
 
 export const campaignDraftSchema = z.object({
   name: z.string().trim().min(2).max(160),
@@ -25,7 +26,7 @@ export const campaignDraftSchema = z.object({
   templateId: z.string().trim().max(128).nullable().optional(),
   templateName: z.string().trim().max(120).nullable().optional(),
   audience: campaignAudienceSchema,
-  blocks: z.array(z.union([emailTemplateBlockSchema, campaignFooterSchema])).min(1).max(41),
+  blocks: z.array(z.union([emailTemplateBlockSchema, campaignMetaSchema, campaignBrandSchema])).min(1).max(42),
 }).superRefine((campaign, context) => {
   if (campaign.senderId && campaign.smtpAccountId) {
     context.addIssue({ code: 'custom', path: ['senderId'], message: 'Choisissez un seul expéditeur (domaine vérifié ou compte SMTP direct).' });
@@ -34,10 +35,13 @@ export const campaignDraftSchema = z.object({
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: 'Chaque bloc doit avoir un identifiant unique.' });
   }
+  if (campaign.blocks.filter((block) => block.type === 'brand').length > 1) {
+    context.addIssue({ code: 'custom', path: ['blocks'], message: 'Un seul nom de marque est autorisé.' });
+  }
   if (campaign.blocks.filter((block) => block.type === 'footer').length > 1) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: 'Un seul pied de page est autorisé.' });
   }
-  if (!campaign.blocks.some((block) => block.type !== 'divider' && block.type !== 'footer')) {
+  if (!campaign.blocks.some((block) => block.type !== 'divider' && block.type !== 'footer' && block.type !== 'brand')) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: 'Ajoutez au moins un bloc de contenu.' });
   }
 });
