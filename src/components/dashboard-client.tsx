@@ -82,7 +82,6 @@ export function DashboardClient() {
   const checks = [
     { label: 'Configurer vos comptes d’envoi', detail: 'Ajoutez Gmail, Outlook, Mailjet ou Amazon SES', href: '/settings', done: hasSmtp, icon: AtSign },
     { label: 'Importer vos contacts', detail: 'Importer votre liste CSV ou Excel (consentements RGPD)', href: '/contacts/import', done: hasContacts, icon: FileUp },
-    { label: 'Vérifier votre score anti-spam', detail: 'Optimiser votre objet et votre contenu pour éviter le spam', href: '/spam-checker', done: hasSmtp && hasContacts, icon: ShieldAlert },
     { label: 'Envoyer votre campagne', detail: 'Rotation automatique multi-comptes pour envoyer plus d’e-mails', href: '/campaigns', done: hasCampaign, icon: MailCheck },
   ];
   const completed = checks.filter((step) => step.done).length;
@@ -404,7 +403,7 @@ export function DashboardClient() {
 
       {/* Quick Action Modules */}
       <section className="dashboard-quick-grid">
-        <Link href="/spam-checker" className="quick-module card-surface">
+        <Link href="/campaigns" className="quick-module card-surface">
           <span className="quick-icon q-amber"><ShieldAlert size={21} /></span>
           <div>
             <strong>Vérificateur anti-spam</strong>

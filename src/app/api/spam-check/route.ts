@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveMx, resolveTxt } from 'node:dns/promises';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
@@ -79,5 +80,22 @@ export async function POST(request: NextRequest) {
     imageCount: data.imageCount,
   });
 
-  return NextResponse.json({ analysis, checkedEmail: email || null });
+  let senderDns: { domain: string; mx: boolean | null; spf: boolean | null; dmarc: boolean | null; dkim: 'not-checked'; notes: string[] } | null = null;
+  if (domainPart && /^[a-z0-9.-]+$/i.test(domainPart)) {
+    const [mxRecords, txtRecords, dmarcRecords] = await Promise.allSettled([
+      resolveMx(domainPart), resolveTxt(domainPart), resolveTxt(`_dmarc.${domainPart}`),
+    ]);
+    const mx = mxRecords.status === 'fulfilled' && mxRecords.value.length > 0;
+    const rootTxt = txtRecords.status === 'fulfilled' ? txtRecords.value.flat().join(' ').toLowerCase() : '';
+    const dmarcTxt = dmarcRecords.status === 'fulfilled' ? dmarcRecords.value.flat().join(' ').toLowerCase() : '';
+    const spf = /(?:^|\s)v=spf1(?:\s|$)/i.test(rootTxt);
+    const dmarc = /(?:^|\s)v=dmarc1(?:\s|$)/i.test(dmarcTxt);
+    const notes = [];
+    if (!mx) notes.push('Aucun enregistrement MX public détecté pour le domaine expéditeur.');
+    if (!spf) notes.push('Aucun enregistrement SPF trouvé à la racine du domaine.');
+    if (!dmarc) notes.push('Aucun enregistrement DMARC trouvé sur _dmarc.');
+    notes.push('DKIM et placement réel en boîte de réception nécessitent un sélecteur DKIM et des tests auprès des fournisseurs destinataires; ils ne peuvent pas être confirmés par cette vérification.');
+    senderDns = { domain: domainPart, mx, spf, dmarc, dkim: 'not-checked', notes };
+  }
+  return NextResponse.json({ analysis, checkedEmail: email || null, senderDns });
 }

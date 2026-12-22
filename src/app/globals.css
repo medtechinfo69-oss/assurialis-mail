@@ -5677,3 +5677,5 @@ body { color: #162b47; font-size: 14px; -webkit-font-smoothing: antialiased; }
     flex: 1 1 220px;
   }
 }
+
+.campaign-deliverability-results{margin-top:14px;padding:12px 14px;border:1px solid #dce8ed;border-radius:10px;background:#f8fcfd;color:#42566d;font-size:12px;line-height:1.55}.campaign-deliverability-results>strong{display:block;margin:8px 0 4px;color:#173b57;font-size:13px}.campaign-deliverability-results p{margin:5px 0}

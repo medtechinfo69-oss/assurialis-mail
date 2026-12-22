@@ -6,8 +6,8 @@ import { usePathname } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { useState } from 'react';
 import {
-  BarChart3, CircleHelp, ContactRound, FileText, LayoutDashboard,
-  LogOut, MailPlus, Menu, Send, Settings2, ShieldAlert, ShieldCheck, X, Zap,
+  BarChart3, CircleHelp, ContactRound, LayoutDashboard,
+  LogOut, MailPlus, Menu, Send, Settings2, X, Zap,
 } from 'lucide-react';
 import { cn, initials } from '@/lib/utils';
 import { useLiveOptional } from '@/components/live/live-provider';
@@ -17,8 +17,6 @@ const navigation = [
   { label: 'Contacts', href: '/contacts', icon: ContactRound },
   { label: 'Campagnes', href: '/campaigns', icon: Send },
   { label: 'Comptes d’envoi', href: '/settings', icon: MailPlus },
-  { label: 'Modèles', href: '/templates', icon: FileText },
-  { label: 'Score spam', href: '/spam-checker', icon: ShieldAlert },
   { label: 'Automatisations', href: '/automations', icon: Zap },
   { label: 'Analyses', href: '/analytics', icon: BarChart3 },
 ];

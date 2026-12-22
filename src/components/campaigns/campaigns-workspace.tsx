@@ -8,7 +8,7 @@ import {
   RefreshCw, Save, Search, Send, ShieldCheck, Trash2, Users, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { BUILT_IN_TEMPLATES, PERSONALIZATION_FIELDS, SAMPLE_CONTACT, personalizePlainText, type EmailTemplate, type EmailTemplateBlock, type TemplateContact } from '@/lib/email/templates';
+import { PERSONALIZATION_FIELDS, SAMPLE_CONTACT, personalizePlainText, type EmailTemplate, type EmailTemplateBlock, type TemplateContact } from '@/lib/email/templates';
 import { renderCampaignPreviewHtml } from '@/lib/email/campaign-render';
 import type { CampaignAudience } from '@/lib/campaign-audience';
 import type { CampaignReadinessCheck } from '@/lib/campaign-readiness';
@@ -134,6 +134,7 @@ function blockName(block: EmailTemplateBlock['type']) {
   if (block === 'image') return 'Image';
   if (block === 'spacer') return 'Espace';
   if (block === 'html') return 'HTML libre';
+  if (block === 'footer') return 'Pied de page';
   return 'Séparateur';
 }
 
@@ -181,6 +182,8 @@ export function CampaignsWorkspace() {
   const [deleting, setDeleting] = useState(false);
   const [sampleContact, setSampleContact] = useState<TemplateContact>(SAMPLE_CONTACT);
   const [previewMobile, setPreviewMobile] = useState(false);
+  const [deliverabilityBusy, setDeliverabilityBusy] = useState(false);
+  const [deliverability, setDeliverability] = useState<{ analysis?: { score: number; grade: string; summary: string; checks: { label: string; status: string; detail: string; suggestion: string | null }[] }; senderDns?: { domain: string; mx: boolean | null; spf: boolean | null; dmarc: boolean | null; notes: string[] } | null } | null>(null);
   const { live, refresh: refreshLive } = useLive();
   const prevLiveSigRef = useRef<string | null>(null);
 
@@ -233,7 +236,6 @@ export function CampaignsWorkspace() {
     }
   }, [liveSig, loadWorkspace, refreshDetailSilent, view, detail?.id]);
 
-  const templates = useMemo(() => data?.templates?.length ? data.templates : BUILT_IN_TEMPLATES, [data]);
   const selectedSender = data?.senders.find((sender) => sender.id === draft?.senderId) ?? null;
   const selectedSmtpAccount = data?.smtpAccounts?.find((account) => account.id === draft?.smtpAccountId) ?? null;
   const baseQueueReady = (data?.readiness.checks ?? [])
@@ -282,21 +284,16 @@ export function CampaignsWorkspace() {
   }, [view, draftAudience, getAudienceCount]);
 
   function startNew() {
-    const template = templates[0] ?? BUILT_IN_TEMPLATES[0]!;
     setDraft({
-      name: `Nouvelle campagne · ${template.name}`,
-      subject: template.subject,
-      preheader: template.preheader,
-      senderId: '',
-      smtpAccountId: '',
-      templateId: template.id,
-      templateName: template.name,
-      audience: { type: 'all' },
-      blocks: template.blocks.map((block) => ({ ...block })) as EmailTemplateBlock[],
+      name: 'Nouvelle campagne', subject: '', preheader: '', senderId: '', smtpAccountId: '',
+      templateId: '', templateName: '', audience: { type: 'all' },
+      blocks: [
+        { id: newBlockId(), type: 'heading', text: 'Votre titre' },
+        { id: newBlockId(), type: 'paragraph', text: 'Rédigez votre message ici.' },
+        { id: newBlockId(), type: 'footer', text: 'Assurialis · L’assurance en toute confiance.\nVous recevez cette communication après avoir donné votre consentement.' },
+      ],
     });
-    setEditingId(null);
-    setEligibleCount(null);
-    setView('editor');
+    setEditingId(null); setEligibleCount(null); setView('editor');
   }
 
   async function openCampaign(campaign: CampaignSummary, mode: 'edit' | 'detail') {
@@ -308,6 +305,7 @@ export function CampaignsWorkspace() {
         if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : 'Impossible d’ouvrir le brouillon.');
         const item = payload.campaign as CampaignDetail;
         const blocks = Array.isArray(item.content) ? item.content as EmailTemplateBlock[] : [];
+        if (!blocks.some((block) => block.type === 'footer')) blocks.push({ id: 'footer-legal', type: 'footer', text: 'Assurialis · L’assurance en toute confiance.\nVous recevez cette communication après avoir donné votre consentement.' });
         setDraft({
           name: item.name,
           subject: item.subject ?? '',
@@ -343,22 +341,6 @@ export function CampaignsWorkspace() {
     }
   }
 
-  function selectTemplate(templateId: string) {
-    if (!draft) return;
-    const template = templates.find((item) => item.id === templateId);
-    if (!template) {
-      setDraft((current) => current ? { ...current, templateId: '', templateName: '' } : current);
-      return;
-    }
-    setDraft((current) => current ? {
-      ...current,
-      templateId: template.id,
-      templateName: template.name,
-      subject: template.subject,
-      preheader: template.preheader,
-      blocks: template.blocks.map((block) => ({ ...block })) as EmailTemplateBlock[],
-    } : current);
-  }
 
   function updateDraft<K extends keyof CampaignDraft>(key: K, value: CampaignDraft[K]) {
     setDraft((current) => current ? { ...current, [key]: value } : current);
@@ -395,12 +377,27 @@ export function CampaignsWorkspace() {
               ? { id: newBlockId(), type, height: 24 }
               : type === 'html'
                 ? { id: newBlockId(), type, html: '<p style="font-family:Arial,sans-serif;color:#162b47">Votre bloc HTML personnalisé…</p>' }
-                : { id: newBlockId(), type };
+                : type === 'footer'
+                  ? { id: newBlockId(), type, text: '' }
+                  : { id: newBlockId(), type };
     setDraft((current) => current ? { ...current, blocks: [...current.blocks, block] } : current);
   }
 
   function removeBlock(index: number) {
     setDraft((current) => current ? { ...current, blocks: current.blocks.filter((_, blockIndex) => blockIndex !== index) } : current);
+  }
+
+  async function checkDeliverability() {
+    if (!draft) return;
+    setDeliverabilityBusy(true);
+    try {
+      const bodyText = draft.blocks.filter((block) => block.type !== 'footer').map((block) => block.type === 'button' ? `${block.text} ${block.url}` : block.type === 'html' ? block.html.replace(/<[^>]*>/g, ' ') : 'text' in block ? block.text : '').join('\n');
+      const response = await fetch('/api/spam-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject: draft.subject, preheader: draft.preheader, bodyText, fromEmail: selectedSmtpAccount?.fromEmail ?? selectedSender?.email ?? data?.envSmtp?.fromEmail ?? '' }) });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Vérification impossible.');
+      setDeliverability(payload);
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Vérification impossible.'); }
+    finally { setDeliverabilityBusy(false); }
   }
 
   async function saveDraft(event?: FormEvent<HTMLFormElement>) {
@@ -594,7 +591,6 @@ export function CampaignsWorkspace() {
               <div className="campaign-section-title"><div><span className="eyebrow text-teal">01 · MESSAGE</span><h2>Contenu de la campagne</h2></div><Mail size={18} /></div>
               <div className="campaign-form-grid">
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-name">Nom interne</label><input id="campaign-name" required maxLength={160} value={draft.name} onChange={(event) => updateDraft('name', event.target.value)} placeholder="Ex. Information clients — décembre" /></div>
-                <div className="form-field campaign-field-wide"><label htmlFor="campaign-template">Partir d’un modèle</label><div className="campaign-select-wrap"><select id="campaign-template" value={draft.templateId} onChange={(event) => selectTemplate(event.target.value)}><option value="">Contenu personnalisé</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.name} · {template.category}</option>)}</select><ChevronDown size={14} /></div></div>
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-subject">Objet de l’e-mail</label><input id="campaign-subject" required maxLength={255} value={draft.subject} onChange={(event) => updateDraft('subject', event.target.value)} /></div>
                 <div className="form-field campaign-field-wide"><label htmlFor="campaign-preheader">Pré-en-tête</label><input id="campaign-preheader" maxLength={255} value={draft.preheader} onChange={(event) => updateDraft('preheader', event.target.value)} placeholder="Courte phrase affichée après l’objet" /></div>
                 <div className="form-field campaign-field-wide">
@@ -649,6 +645,12 @@ export function CampaignsWorkspace() {
             </section>
 
             <section className="campaign-form-card card-surface">
+              <div className="campaign-section-title"><div><span className="eyebrow text-teal">VÉRIFICATION AVANT ENVOI</span><h2>Diagnostic de délivrabilité</h2><p>Analyse du contenu et vérification DNS publics SPF, DMARC et MX. Le placement réel et DKIM ne sont pas garantis par un score.</p></div><ShieldCheck size={18} /></div>
+              <button type="button" className="button-secondary" onClick={() => void checkDeliverability()} disabled={deliverabilityBusy}>{deliverabilityBusy ? <LoaderCircle size={14} /> : <ShieldCheck size={14} />} {deliverabilityBusy ? 'Analyse…' : 'Analyser cet e-mail'}</button>
+              {deliverability?.analysis && <div className="campaign-deliverability-results"><strong>Score indicatif : {deliverability.analysis.score}/100 · {deliverability.analysis.grade}</strong><p>{deliverability.analysis.summary}</p>{deliverability.analysis.checks.map((check, i) => <p key={`${check.label}-${i}`}><b>{check.status === 'pass' ? '✓' : check.status === 'fail' ? '!' : '•'} {check.label}:</b> {check.detail}{check.suggestion ? ` — ${check.suggestion}` : ''}</p>)}{deliverability.senderDns && <><strong>DNS expéditeur · {deliverability.senderDns.domain}</strong><p>MX: {deliverability.senderDns.mx ? 'détecté' : 'absent/non vérifié'} · SPF: {deliverability.senderDns.spf ? 'détecté' : 'absent/non vérifié'} · DMARC: {deliverability.senderDns.dmarc ? 'détecté' : 'absent/non vérifié'}</p>{deliverability.senderDns.notes.map((note) => <p key={note}>{note}</p>)}</>}</div>}
+            </section>
+
+            <section className="campaign-form-card card-surface">
               <div className="campaign-section-title"><div><span className="eyebrow text-teal">02 · AUDIENCE</span><h2>Destinataires éligibles</h2><p>Seuls les contacts actifs avec consentement enregistré sont retenus.</p></div><Users size={18} /></div>
               <div className="campaign-audience-grid">
                 <div className="form-field"><label htmlFor="campaign-audience">Audience</label><div className="campaign-select-wrap"><select id="campaign-audience" value={draft.audience.type} onChange={(event) => updateDraft('audience', event.target.value === 'list' ? { type: 'list', listId: data?.lists[0]?.id ?? '' } : event.target.value === 'segment' ? { type: 'segment', segmentId: data?.segments[0]?.id ?? '' } : { type: 'all' })}><option value="all">Tous les contacts éligibles</option><option value="list" disabled={!data?.lists.length}>Liste de contacts</option><option value="segment" disabled={!data?.segments.length}>Segment enregistré</option></select><ChevronDown size={14} /></div></div>
@@ -663,13 +665,14 @@ export function CampaignsWorkspace() {
               <div className="campaign-section-title"><div><span className="eyebrow text-teal">03 · CORPS</span><h2>Blocs du message</h2><p>Blocs visuels ou HTML libre sécurisé (les scripts sont filtrés automatiquement) ; liens HTTPS recommandés.</p></div><FileText size={18} /></div>
               <div className="campaign-block-list">
                 {draft.blocks.map((block, index) => <article className="campaign-block-card" key={block.id}>
-                  <div className="campaign-block-head"><span className="campaign-block-index">{String(index + 1).padStart(2, '0')}</span><strong>{blockName(block.type)}</strong><div className="campaign-block-actions"><button type="button" disabled={index === 0} onClick={() => moveBlock(index, -1)} title="Monter" aria-label="Monter le bloc"><ArrowUp size={13} /></button><button type="button" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} title="Descendre" aria-label="Descendre le bloc"><ArrowDown size={13} /></button><button type="button" onClick={() => removeBlock(index)} title="Supprimer" aria-label="Supprimer le bloc"><Trash2 size={13} /></button></div></div>
+                  <div className="campaign-block-head"><span className="campaign-block-index">{String(index + 1).padStart(2, '0')}</span><strong>{blockName(block.type)}</strong><div className="campaign-block-actions"><button type="button" disabled={index === 0} onClick={() => moveBlock(index, -1)} title="Monter" aria-label="Monter le bloc"><ArrowUp size={13} /></button><button type="button" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)} title="Descendre" aria-label="Descendre le bloc"><ArrowDown size={13} /></button>{block.type !== 'footer' && <button type="button" onClick={() => removeBlock(index)} title="Supprimer" aria-label="Supprimer le bloc"><Trash2 size={13} /></button>}</div></div>
                   {block.type === 'heading' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Titre</label><textarea id={`campaign-block-${block.id}`} rows={2} maxLength={600} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'paragraph' && <div className="form-field"><label htmlFor={`campaign-block-${block.id}`}>Texte</label><textarea id={`campaign-block-${block.id}`} rows={4} maxLength={3000} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div>}
                   {block.type === 'button' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-button-text-${block.id}`}>Libellé</label><input id={`campaign-button-text-${block.id}`} maxLength={120} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-button-url-${block.id}`}>Lien HTTPS · facultatif</label><input id={`campaign-button-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div></div>}
                   {block.type === 'image' && <div className="campaign-button-fields"><div className="form-field"><label htmlFor={`campaign-img-url-${block.id}`}>URL image HTTPS</label><input id={`campaign-img-url-${block.id}`} type="url" maxLength={2048} value={block.url} placeholder="https://…" onChange={(event) => updateBlock(index, { url: event.target.value })} /></div><div className="form-field"><label htmlFor={`campaign-img-alt-${block.id}`}>Texte alternatif</label><input id={`campaign-img-alt-${block.id}`} maxLength={240} value={block.alt} onChange={(event) => updateBlock(index, { alt: event.target.value })} /></div></div>}
                   {block.type === 'spacer' && <div className="form-field"><label htmlFor={`campaign-spacer-${block.id}`}>Hauteur (px) : {block.height} px</label><input id={`campaign-spacer-${block.id}`} type="range" min={8} max={96} step={4} value={block.height} onChange={(event) => updateBlock(index, { height: Number(event.target.value) })} /></div>}
                   {block.type === 'html' && <div className="form-field"><label htmlFor={`campaign-html-${block.id}`}>Code HTML libre <small>· scripts filtrés automatiquement</small></label><textarea id={`campaign-html-${block.id}`} className="tpl-code-editor" rows={7} maxLength={20000} spellCheck={false} value={block.html} onChange={(event) => updateBlock(index, { html: event.target.value })} /></div>}
+                  {block.type === 'footer' && <div className="form-field"><label htmlFor={`campaign-footer-${block.id}`}>Texte légal du pied de page</label><textarea id={`campaign-footer-${block.id}`} rows={3} maxLength={1000} value={block.text} onChange={(event) => updateBlock(index, { text: event.target.value })} /><small>Le lien de désinscription reste ajouté automatiquement et ne peut pas être supprimé.</small></div>}
                   {block.type === 'divider' && <p className="campaign-divider-hint">Séparateur discret entre deux sections.</p>}
                 </article>)}
               </div>
@@ -764,7 +767,7 @@ export function CampaignsWorkspace() {
 
   return (
     <div className="page-wrap campaigns-page">
-      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> CAMPAGNES EN DIRECT</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les envois en temps réel.</p></div><div className="heading-actions"><Link href="/spam-checker" className="button-secondary">Tester score spam</Link><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
+      <div className="page-heading campaigns-page-heading"><div><div className="eyebrow text-teal"><span className="eyebrow-dot" /> CAMPAGNES EN DIRECT</div><h1>Des campagnes maîtrisées.</h1><p>Préparez une audience consentie, programmez vos e-mails et suivez les envois en temps réel.</p></div><div className="heading-actions"><button type="button" className="button-primary" onClick={startNew} disabled={!data}><Plus size={15} /> Nouvelle campagne</button></div></div>
       {storageError && <div className="campaign-error-banner"><CircleAlert size={15} /><span>{storageError} La migration de campagne doit être appliquée avant d’utiliser cet écran.</span><button type="button" onClick={() => void loadWorkspace()}>Réessayer</button></div>}
       {data && <>
         <div className={`campaign-readiness-banner ${canSend ? 'campaign-ready' : 'campaign-blocked'}`}><div className="campaign-readiness-icon">{canSend ? <CircleCheck size={19} /> : <ShieldCheck size={19} />}</div><div className="campaign-readiness-copy"><strong>{canSend ? `Prêt à envoyer (${(live?.smtp.remainingToday ?? data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} restants / ${(live?.smtp.dailyCapacity ?? data.totalDailyCapacity ?? 0).toLocaleString('fr-FR')} e-mails/j).` : 'Ajoutez un compte e-mail pour commencer.'}</strong><span>{canSend ? 'Aucun domaine requis : rotation automatique multi-comptes SMTP active et suivi temps réel activé.' : 'Connectez Gmail, Outlook, Mailjet ou Amazon SES dans Comptes d’envoi.'}</span></div><div className="campaign-readiness-tags">{globalChecks.filter((check) => check.required).map((check) => <span key={check.key} className={check.ready ? 'ready' : 'missing'}>{check.ready ? <Check size={11} /> : <CircleAlert size={11} />}{check.label}</span>)}</div></div>

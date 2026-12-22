@@ -11,8 +11,6 @@ const APP_PATHS = [
   '/contacts',
   '/contacts/import',
   '/campaigns',
-  '/templates',
-  '/spam-checker',
   '/analytics',
   '/settings',
 ];

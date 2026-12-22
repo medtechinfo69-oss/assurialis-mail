@@ -14,6 +14,8 @@ function personalizedText(max: number) {
   });
 }
 
+const campaignFooterSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('footer'), text: personalizedText(1000) });
+
 export const campaignDraftSchema = z.object({
   name: z.string().trim().min(2).max(160),
   subject: personalizedText(255).min(1),
@@ -23,7 +25,7 @@ export const campaignDraftSchema = z.object({
   templateId: z.string().trim().max(128).nullable().optional(),
   templateName: z.string().trim().max(120).nullable().optional(),
   audience: campaignAudienceSchema,
-  blocks: z.array(emailTemplateBlockSchema).min(1).max(40),
+  blocks: z.array(z.union([emailTemplateBlockSchema, campaignFooterSchema])).min(1).max(41),
 }).superRefine((campaign, context) => {
   if (campaign.senderId && campaign.smtpAccountId) {
     context.addIssue({ code: 'custom', path: ['senderId'], message: 'Choisissez un seul expéditeur (domaine vérifié ou compte SMTP direct).' });
@@ -32,7 +34,10 @@ export const campaignDraftSchema = z.object({
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: 'Chaque bloc doit avoir un identifiant unique.' });
   }
-  if (!campaign.blocks.some((block) => block.type !== 'divider')) {
+  if (campaign.blocks.filter((block) => block.type === 'footer').length > 1) {
+    context.addIssue({ code: 'custom', path: ['blocks'], message: 'Un seul pied de page est autorisé.' });
+  }
+  if (!campaign.blocks.some((block) => block.type !== 'divider' && block.type !== 'footer')) {
     context.addIssue({ code: 'custom', path: ['blocks'], message: 'Ajoutez au moins un bloc de contenu.' });
   }
 });

@@ -7,7 +7,8 @@ export type EmailTemplateBlock =
   | { id: string; type: 'image'; url: string; alt: string; linkUrl?: string; widthPct?: number; align?: BlockAlign }
   | { id: string; type: 'spacer'; height: number }
   | { id: string; type: 'html'; html: string }
-  | { id: string; type: 'divider' };
+  | { id: string; type: 'divider' }
+  | { id: string; type: 'footer'; text: string };
 
 export type TemplateContact = { prenom: string; nom: string; email: string };
 
@@ -298,6 +299,7 @@ export function renderBlockHtml(
     const align = safeAlign(block.align);
     return `<p style="margin:0 0 16px;color:${color};font-family:Arial,sans-serif;font-size:15.5px;line-height:1.65;text-align:${align}">${textWithPersonalization(block.text, contact)}</p>`;
   }
+  if (block.type === 'footer') return '';
   if (block.type === 'divider') {
     return '<hr style="height:1px;margin:22px 0;border:0;background:#e3ebf3">';
   }

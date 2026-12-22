@@ -65,4 +65,18 @@ describe('Template Studio Pro — Free HTML & Rich Blocks', () => {
     expect(email.html).not.toContain('<script>');
     expect(email.text).toContain('Salut <Camille>!');
   });
+
+  it('renders campaign-specific editable footer text while retaining an unsubscribe link', () => {
+    const email = renderCampaignEmail({
+      subject: 'Info', preheader: '',
+      blocks: [
+        { id: 'body', type: 'paragraph', text: 'Message principal' },
+        { id: 'legal-footer', type: 'footer', text: 'Assurialis · {{prenom}}\nTexte légal modifié' },
+      ],
+    }, { contact: { prenom: '<Camille>', nom: 'Martin', email: 'c@example.com' }, unsubscribeUrl: 'https://example.com/unsubscribe?token=abc' });
+    expect(email.html).toContain('Assurialis · &lt;Camille&gt;<br>Texte légal modifié');
+    expect(email.html).toContain('href="https://example.com/unsubscribe?token=abc"');
+    expect(email.text).toContain('Assurialis · <Camille>');
+    expect(email.text).toContain('Se désinscrire : https://example.com/unsubscribe?token=abc');
+  });
 });
