@@ -44,7 +44,7 @@ import {
   type AutomationTrigger,
 } from '@/lib/automations';
 import type { EmailTemplateBlock } from '@/lib/email/templates';
-import { renderCampaignPreviewHtml } from '@/lib/email/campaign-render';
+import { renderCampaignEmail } from '@/lib/email/campaign-render';
 
 type WorkflowItem = {
   id: string;
@@ -1343,7 +1343,7 @@ export function AutomationsWorkspace() {
                     <div><span>Objet :</span> <strong>{renderAutomationText(wfDraft.subject || '—', SAMPLE_PREVIEW)}</strong></div>
                     {wfDraft.preheader && <div><span>Aperçu :</span> {renderAutomationText(wfDraft.preheader, SAMPLE_PREVIEW)}</div>}
                   </div>
-                  <iframe title="Aperçu du courriel automatisé" className="automation-email-preview-frame" sandbox="" srcDoc={renderCampaignPreviewHtml({ subject: wfDraft.subject || 'Aperçu', preheader: wfDraft.preheader, blocks: wfDraft.content }, SAMPLE_PREVIEW)} />
+                  <iframe title="Aperçu du courriel automatisé" className="automation-email-preview-frame" sandbox="" srcDoc={renderCampaignEmail({ subject: wfDraft.subject || 'Aperçu', preheader: wfDraft.preheader, blocks: wfDraft.content }, { contact: SAMPLE_PREVIEW, unsubscribeUrl: '' }).html} />
                 </div>
               </div>
 
