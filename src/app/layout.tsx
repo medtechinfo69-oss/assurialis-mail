@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Toaster } from 'sonner';
+import { SpeedInsights } from '@vercel/speed-insights/next';
 
 export const metadata: Metadata = {
   title: { default: 'Assurialis | L’assurance en toute confiance', template: '%s · Assurialis' },
@@ -23,7 +24,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="fr">
-      <body>{children}<Toaster position="top-right" richColors closeButton /></body>
+      <body>{children}<Toaster position="top-right" richColors closeButton /><SpeedInsights /></body>
     </html>
   );
 }

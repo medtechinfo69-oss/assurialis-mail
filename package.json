@@ -39,7 +39,8 @@
     "recharts": "^2.15.0",
     "sonner": "^1.7.1",
     "tailwind-merge": "^2.6.0",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@vercel/speed-insights": "^2.1.1"
   },
   "overrides": {
     "postcss": "$postcss",
