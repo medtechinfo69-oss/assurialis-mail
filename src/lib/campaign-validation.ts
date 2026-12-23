@@ -5,11 +5,18 @@ import { campaignAudienceSchema } from '@/lib/campaign-audience';
 
 function personalizedText(max: number) {
   return z.string().trim().max(max).superRefine((value, context) => {
-    if (/[\u0000-\u001f\u007f]/.test(value)) {
-      context.addIssue({ code: 'custom', message: 'Les caractères de contrôle ne sont pas autorisés dans l’objet ou le pré-en-tête.' });
-    }
     for (const token of findUnsupportedPersonalizationTokens(value)) {
       context.addIssue({ code: 'custom', message: `Variable de personnalisation inconnue : {{${token}}}.` });
+    }
+  });
+}
+
+// Header fields must not contain CR/LF or other control chars (header injection),
+// but body copy such as footer text is allowed to contain normal line breaks.
+function headerText(max: number) {
+  return personalizedText(max).superRefine((value, context) => {
+    if (/[\u0000-\u001f\u007f]/.test(value)) {
+      context.addIssue({ code: 'custom', message: 'Les caractères de contrôle ne sont pas autorisés dans l’objet ou le pré-en-tête.' });
     }
   });
 }
@@ -21,8 +28,8 @@ const campaignBrandSchema = z.object({ id: z.string().trim().min(1).max(64).rege
 
 export const campaignDraftSchema = z.object({
   name: z.string().trim().min(2).max(160),
-  subject: personalizedText(255).min(1),
-  preheader: personalizedText(255).default(''),
+  subject: headerText(255).min(1),
+  preheader: headerText(255).default(''),
   senderId: z.string().trim().min(1).max(128).nullable().optional(),
   smtpAccountId: z.string().trim().min(1).max(128).nullable().optional(),
   templateId: z.string().trim().max(128).nullable().optional(),
