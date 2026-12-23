@@ -396,6 +396,7 @@ export function SettingsWorkspace() {
   const [diagLoading, setDiagLoading] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [testingStorage, setTestingStorage] = useState(false);
+  const [deletingImportId, setDeletingImportId] = useState<string | null>(null);
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -522,6 +523,22 @@ export function SettingsWorkspace() {
       await loadDiagnostics(true);
     } finally {
       setTestingStorage(false);
+    }
+  }
+
+  async function deleteImportJob(job: DiagnosticsResponse['storage']['recentImports'][number]) {
+    if (!window.confirm(`Supprimer l’historique de « ${job.originalName} » ? Les contacts déjà importés seront conservés.`)) return;
+    setDeletingImportId(job.id);
+    try {
+      const response = await fetch(`/api/imports/${encodeURIComponent(job.id)}`, { method: 'DELETE' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Suppression impossible.');
+      toast.success('Historique d’import supprimé', { description: 'Les contacts importés sont conservés.' });
+      await loadDiagnostics(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible.');
+    } finally {
+      setDeletingImportId(null);
     }
   }
 
@@ -1501,15 +1518,20 @@ export function SettingsWorkspace() {
 
             {diagnostics && diagnostics.storage.recentImports.length > 0 && (
               <div className="diag-events">
-                {diagnostics.storage.recentImports.map((imp) => (
-                  <div key={imp.id} className="diag-event-row">
-                    <span className="diag-event-type">{imp.status}</span>
-                    <span className="diag-event-email" title={imp.originalName}>{imp.originalName}</span>
-                    <small>{imp.importedCount.toLocaleString("fr-FR")} / {imp.totalRows.toLocaleString("fr-FR")}</small>
-                  </div>
-                ))}
+                {diagnostics.storage.recentImports.map((imp) => {
+                  const isFinished = ['COMPLETED', 'FAILED', 'CANCELLED'].includes(imp.status);
+                  return (
+                    <div key={imp.id} className="diag-event-row diag-import-row">
+                      <span className="diag-event-type">{imp.status}</span>
+                      <span className="diag-event-email" title={imp.originalName}>{imp.originalName}</span>
+                      <small>{imp.importedCount.toLocaleString("fr-FR")} / {imp.totalRows.toLocaleString("fr-FR")}</small>
+                      {isFinished && <button type="button" className="diag-import-delete" title="Supprimer l’historique d’import" aria-label={`Supprimer l’historique de ${imp.originalName}; les contacts restent conservés`} disabled={deletingImportId === imp.id} onClick={() => void deleteImportJob(imp)}>{deletingImportId === imp.id ? <LoaderCircle size={14} className="campaign-spin" /> : <Trash2 size={14} />}</button>}
+                    </div>
+                  );
+                })}
               </div>
             )}
+            <small className="diag-import-retention-note">Vous pouvez supprimer l’historique des imports terminés. Les contacts déjà importés restent dans votre base.</small>
 
             <button type="button" className="button-secondary" onClick={() => void testStorageRoundtrip()} disabled={testingStorage}>
               {testingStorage ? <LoaderCircle size={14} className="campaign-spin" /> : <Database size={14} />}

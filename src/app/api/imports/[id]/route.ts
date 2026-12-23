@@ -37,8 +37,15 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
   const { id } = await params;
   const job = await prisma.importJob.findFirst({ where: { id: id, ownerId: user.id }, select: { id: true, status: true, sourcePath: true } });
   if (!job) return NextResponse.json({ error: 'Import introuvable.' }, { status: 404 });
-  if (job.status === 'COMPLETED' || job.status === 'FAILED') return NextResponse.json({ error: 'Cet import est déjà terminé.' }, { status: 409 });
+  if (job.status === 'COMPLETED' || job.status === 'FAILED' || job.status === 'CANCELLED') {
+    await cleanupImportBlobs(job.id, job.sourcePath).catch((error) => console.warn('Completed import cleanup deferred:', error));
+    await prisma.importJob.delete({ where: { id: job.id } });
+    await prisma.activityLog.create({
+      data: { actor: user.email, action: 'import.deleted', entity: 'ImportJob', entityId: job.id, metadata: { status: job.status } },
+    });
+    return NextResponse.json({ ok: true, deleted: true, importedContactsRetained: true });
+  }
   await prisma.importJob.update({ where: { id: job.id }, data: { status: ImportStatus.CANCELLED } });
   await cleanupImportBlobs(job.id, job.sourcePath).catch((error) => console.warn('Cancelled import cleanup deferred:', error));
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, cancelled: true });
 }
