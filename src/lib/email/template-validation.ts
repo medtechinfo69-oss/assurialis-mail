@@ -13,6 +13,7 @@ function personalizedText(max: number) {
 const blockId = z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/);
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{3,8}$/, 'Couleur hexadécimale invalide.').optional();
 const alignSchema = z.enum(['left', 'center', 'right']).optional();
+const boundedInt = (min: number, max: number) => z.number().finite().transform((value) => Math.min(max, Math.max(min, Math.round(value))));
 
 const headingSchema = z.object({
   id: blockId,
@@ -20,7 +21,7 @@ const headingSchema = z.object({
   text: personalizedText(600).min(1),
   color: hexColor,
   align: alignSchema,
-  fontSize: z.number().int().min(16).max(48).optional(),
+  fontSize: boundedInt(16, 48).optional(),
 });
 
 const paragraphSchema = z.object({
@@ -29,7 +30,7 @@ const paragraphSchema = z.object({
   text: personalizedText(3000).min(1),
   color: hexColor,
   align: alignSchema,
-  fontSize: z.number().int().min(12).max(32).optional(),
+  fontSize: boundedInt(12, 32).optional(),
 });
 
 const buttonSchema = z.object({
@@ -48,14 +49,14 @@ const imageSchema = z.object({
   url: z.string().trim().max(2048).refine(isSafeImageUrl, 'L’image doit utiliser une URL HTTPS valide.'),
   alt: z.string().trim().max(240).default(''),
   linkUrl: z.string().trim().max(2048).refine(isSafeHttpsUrl, 'Le lien doit être une URL HTTPS valide.').optional(),
-  widthPct: z.number().int().min(20).max(100).optional(),
+  widthPct: boundedInt(20, 100).optional(),
   align: alignSchema,
 });
 
 const spacerSchema = z.object({
   id: blockId,
   type: z.literal('spacer'),
-  height: z.number().int().min(8).max(96),
+  height: boundedInt(8, 96),
 });
 
 const htmlSchema = z.object({

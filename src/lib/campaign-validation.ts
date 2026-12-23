@@ -14,7 +14,8 @@ function personalizedText(max: number) {
   });
 }
 
-const metaStyle = { color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), linkColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), align: z.enum(['left', 'center', 'right']).optional(), fontSize: z.number().int().min(10).max(32).optional(), padding: z.number().int().min(8).max(48).optional() };
+const boundedStyleInt = (min: number, max: number) => z.number().finite().transform((value) => Math.min(max, Math.max(min, Math.round(value))));
+const metaStyle = { color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), linkColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), align: z.enum(['left', 'center', 'right']).optional(), fontSize: boundedStyleInt(10, 32).optional(), padding: boundedStyleInt(8, 48).optional() };
 const campaignMetaSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('footer'), text: personalizedText(1000), ...metaStyle });
 const campaignBrandSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('brand'), text: personalizedText(80).min(1), ...metaStyle });
 
