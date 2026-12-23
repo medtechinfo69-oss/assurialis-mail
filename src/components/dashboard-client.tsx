@@ -437,8 +437,8 @@ export function DashboardClient() {
               <h2>Votre espace, étape par étape</h2>
               <p>Suivez ces étapes pour lancer vos campagnes dans les meilleures conditions.</p>
             </div>
-            <div className="progress-ring" style={{ '--progress': `${completed * 25}%` } as React.CSSProperties}>
-              <span>{completed}<small>/4</small></span>
+            <div className="progress-ring" style={{ '--progress': `${checks.length ? (completed / checks.length) * 100 : 0}%` } as React.CSSProperties}>
+              <span>{completed}<small>/{checks.length}</small></span>
             </div>
           </div>
           <div className="onboarding-steps">
