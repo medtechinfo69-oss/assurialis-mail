@@ -48,3 +48,18 @@ export const campaignDraftSchema = z.object({
 });
 
 export type CampaignDraftInput = z.infer<typeof campaignDraftSchema>;
+
+export function formatCampaignDraftIssues(error: z.ZodError): string[] {
+  return error.issues.map((issue) => {
+    const [root, index, field] = issue.path;
+    if (root === 'name') return `Nom de campagne : ${issue.message}`;
+    if (root === 'subject') return `Objet : ${issue.message}`;
+    if (root === 'preheader') return `Pré-en-tête : ${issue.message}`;
+    if (root === 'audience') return `Audience : ${issue.message}`;
+    if (root === 'blocks' && typeof index === 'number') {
+      const blockLabel = `Bloc ${index + 1}${typeof field === 'string' ? ` (${field})` : ''}`;
+      return `${blockLabel} : ${issue.message}`;
+    }
+    return issue.message;
+  });
+}

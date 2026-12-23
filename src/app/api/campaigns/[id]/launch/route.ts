@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { campaignAudienceSchema, campaignAudienceWhere, snapshotCampaignAudience } from '@/lib/campaign-audience';
-import { campaignDraftSchema } from '@/lib/campaign-validation';
+import { campaignDraftSchema, formatCampaignDraftIssues } from '@/lib/campaign-validation';
 import { campaignReadiness } from '@/lib/campaign-readiness';
 import { dispatchPendingCampaignJobs, hasQStashConfigured } from '@/lib/campaign-queue';
 import { processCampaignJob, runCampaignJobsInline } from '@/lib/campaign-worker';
@@ -37,7 +37,11 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     audience: campaign.audience,
     blocks: campaign.content,
   });
-  if (!audience.success || !draft.success) return NextResponse.json({ error: 'Le brouillon est incomplet ou invalide. Ouvrez-le et corrigez les champs avant l’envoi.' }, { status: 422 });
+  if (!audience.success || !draft.success) {
+    const details = draft.success ? [] : formatCampaignDraftIssues(draft.error);
+    if (!audience.success) details.push('Audience : les critères enregistrés ne sont pas valides.');
+    return NextResponse.json({ error: `Brouillon invalide. Corrigez les champs suivants : ${details.join(' ')}`, issues: draft.success ? [] : draft.error.issues }, { status: 422 });
+  }
 
   const sender = campaign.senderId
     ? await prisma.senderIdentity.findUnique({ where: { id: campaign.senderId }, include: { domain: true } })

@@ -139,6 +139,15 @@ function blockName(block: EmailTemplateBlock['type']) {
   return 'Séparateur';
 }
 
+function getDraftPreflightError(draft: CampaignDraft) {
+  if (draft.name.trim().length < 2) return 'Saisissez un nom de campagne (au moins 2 caractères).';
+  if (!draft.subject.trim()) return 'Saisissez l’objet de l’e-mail avant l’envoi.';
+  if (draft.audience.type === 'list' && !draft.audience.listId) return 'Sélectionnez une liste de destinataires.';
+  if (draft.audience.type === 'segment' && !draft.audience.segmentId) return 'Sélectionnez un segment de destinataires.';
+  if (!draft.blocks.some((block) => block.type !== 'divider' && block.type !== 'footer' && block.type !== 'brand')) return 'Ajoutez au moins un bloc de contenu dans 03 · CORPS.';
+  return null;
+}
+
 function dateTimeLocalInOneHour() {
   const date = new Date(Date.now() + 60 * 60 * 1000);
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
@@ -420,6 +429,8 @@ export function CampaignsWorkspace() {
   async function saveDraft(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (!draft || saving) return null;
+    const preflightError = getDraftPreflightError(draft);
+    if (preflightError) { toast.error(preflightError); return null; }
     setSaving(true);
     try {
       const body = {
@@ -451,6 +462,8 @@ export function CampaignsWorkspace() {
 
   async function launchCampaign() {
     if (!draft || !canSend || eligibleCount === null || eligibleCount < 1) return;
+    const preflightError = getDraftPreflightError(draft);
+    if (preflightError) { toast.error(preflightError); return; }
     setSaving(true);
     try {
       const savedId = await saveDraft();
@@ -595,12 +608,13 @@ export function CampaignsWorkspace() {
   if (view === 'editor' && draft) {
     const previewContent = { subject: draft.subject || 'Objet de votre e-mail', preheader: draft.preheader, blocks: draft.blocks };
     const campaignPreview = renderCampaignPreviewHtml(previewContent, sampleContact);
+    const draftPreflightError = getDraftPreflightError(draft);
     return (
       <div className="page-wrap campaigns-page campaign-editor-page">
         <div className="campaign-editor-topbar">
           <button type="button" className="button-secondary button-small" onClick={() => setView('library')}><ArrowLeft size={14} /> Campagnes</button>
           <div><span className="eyebrow text-teal">CRÉATION</span><h1>{editingId ? 'Modifier le brouillon' : 'Créer une campagne'}</h1></div>
-          <button type="button" className="button-primary button-small" onClick={() => void saveDraft()} disabled={saving}><Save size={14} /> {saving ? 'Enregistrement…' : 'Enregistrer'}</button>
+          <button type="button" className="button-primary button-small" onClick={() => void saveDraft()} disabled={saving || Boolean(draftPreflightError)}><Save size={14} /> {saving ? 'Enregistrement…' : 'Enregistrer'}</button>
         </div>
         <form className="campaign-editor-grid" onSubmit={(event) => void saveDraft(event)}>
           <div className="campaign-editor-controls">
@@ -697,7 +711,8 @@ export function CampaignsWorkspace() {
               <div className="campaign-add-blocks"><span>Ajouter :</span><button type="button" onClick={() => addBlock('heading')}><Plus size={12} /> Titre</button><button type="button" onClick={() => addBlock('paragraph')}><Plus size={12} /> Texte</button><button type="button" onClick={() => addBlock('button')}><Plus size={12} /> Bouton</button><button type="button" onClick={() => addBlock('image')}><Plus size={12} /> Image</button><button type="button" onClick={() => addBlock('html')}><Plus size={12} /> HTML libre</button><button type="button" onClick={() => addBlock('divider')}><Plus size={12} /> Séparateur</button></div>
               <div className="campaign-variables"><strong>Variables de personnalisation</strong><span>{PERSONALIZATION_FIELDS.map((field) => <code key={field.key}>{`{{${field.key}}}`}</code>)} · les données sont échappées avant insertion dans le message.</span></div>
             </section>
-            <div className="campaign-editor-actions"><button type="button" className="button-secondary" onClick={() => setView('library')}>Annuler</button><button type="button" className="button-secondary" onClick={() => void saveDraft()} disabled={saving}><Save size={14} /> Enregistrer le brouillon</button><button type="button" className="button-primary" onClick={() => { setLaunchOpen(true); setConfirmed(false); }} disabled={!canSend || eligibleCount === null || eligibleCount < 1}><Send size={14} /> Programmer / envoyer</button></div>
+            {draftPreflightError && <p className="campaign-field-help campaign-validation-hint" role="status">{draftPreflightError}</p>}
+            <div className="campaign-editor-actions"><button type="button" className="button-secondary" onClick={() => setView('library')}>Annuler</button><button type="button" className="button-secondary" onClick={() => void saveDraft()} disabled={saving || Boolean(draftPreflightError)}><Save size={14} /> Enregistrer le brouillon</button><button type="button" className="button-primary" onClick={() => { setLaunchOpen(true); setConfirmed(false); }} disabled={!canSend || Boolean(draftPreflightError) || eligibleCount === null || eligibleCount < 1}><Send size={14} /> Programmer / envoyer</button></div>
           </div>
 
           <aside className="campaign-preview-column">
@@ -725,7 +740,7 @@ export function CampaignsWorkspace() {
               <div className={canSend ? 'ready' : 'missing'}>{canSend ? <CircleCheck size={14} /> : <CircleAlert size={14} />}<span>{selectedSmtpAccount ? `Compte SMTP ${selectedSmtpAccount.fromEmail} prêt` : 'Comptes SMTP actifs prêts (sans domaine requis)'}</span></div>
             </div>
             <label className="campaign-confirm-check"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span>Je confirme l’audience et le contenu affichés. Un e-mail ne peut pas être rappelé après acceptation par le serveur SMTP.</span></label>
-            <div className="campaign-modal-actions"><button type="button" className="button-secondary" onClick={() => setLaunchOpen(false)}>Retour</button><button type="button" className="button-primary" disabled={!canSend || !confirmed || saving || eligibleCount === null || eligibleCount < 1 || (scheduleMode === 'later' && !scheduledLocal)} onClick={() => void launchCampaign()}>{saving ? <><LoaderCircle size={14} className="campaign-spin" /> Envoi…</> : scheduleMode === 'now' ? <><Send size={14} /> Envoyer maintenant</> : <><CalendarClock size={14} /> Programmer</>}</button></div>
+            <div className="campaign-modal-actions"><button type="button" className="button-secondary" onClick={() => setLaunchOpen(false)}>Retour</button><button type="button" className="button-primary" disabled={!canSend || !confirmed || saving || Boolean(draftPreflightError) || eligibleCount === null || eligibleCount < 1 || (scheduleMode === 'later' && !scheduledLocal)} onClick={() => void launchCampaign()}>{saving ? <><LoaderCircle size={14} className="campaign-spin" /> Envoi…</> : scheduleMode === 'now' ? <><Send size={14} /> Envoyer maintenant</> : <><CalendarClock size={14} /> Programmer</>}</button></div>
             {!canSend && <p className="campaign-modal-warning">Ajoutez au moins un compte Gmail, Outlook, Yahoo, Mailjet ou Amazon SES actif dans Comptes d’envoi.</p>}
           </section>
         </div>}

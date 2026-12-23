@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
-import { campaignDraftSchema } from '@/lib/campaign-validation';
+import { campaignDraftSchema, formatCampaignDraftIssues } from '@/lib/campaign-validation';
 import { campaignAudienceWhere } from '@/lib/campaign-audience';
 import { computeCampaignDeliveryProgress } from '@/lib/live-metrics';
 
@@ -79,7 +79,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
   if (!user) return unauthorized();
   const { id } = await params;
   const parsed = campaignDraftSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Vérifiez les informations et le contenu de la campagne.' }, { status: 422 });
+  if (!parsed.success) return NextResponse.json({ error: `Campagne invalide : ${formatCampaignDraftIssues(parsed.error).join(' ')}`, issues: parsed.error.issues }, { status: 422 });
   const existing = await prisma.campaign.findUnique({ where: { id }, select: { id: true, status: true } });
   if (!existing) return NextResponse.json({ error: 'Campagne introuvable.' }, { status: 404 });
   if (existing.status !== 'DRAFT') return NextResponse.json({ error: 'Seuls les brouillons peuvent être modifiés.' }, { status: 409 });

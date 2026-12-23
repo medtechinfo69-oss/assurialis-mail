@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser, unauthorized } from '@/lib/api';
 import { BUILT_IN_TEMPLATES, type EmailTemplateBlock } from '@/lib/email/templates';
-import { campaignDraftSchema } from '@/lib/campaign-validation';
+import { campaignDraftSchema, formatCampaignDraftIssues } from '@/lib/campaign-validation';
 import { campaignAudienceWhere } from '@/lib/campaign-audience';
 import { campaignReadiness } from '@/lib/campaign-readiness';
 import { getEnvSmtpTransport, isConsumerMailbox } from '@/lib/email/smtp-accounts';
@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
   const user = await requireUser();
   if (!user) return unauthorized();
   const parsed = campaignDraftSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Vérifiez le nom, l’objet, l’audience et le contenu de la campagne.' }, { status: 422 });
+  if (!parsed.success) return NextResponse.json({ error: `Campagne invalide : ${formatCampaignDraftIssues(parsed.error).join(' ')}`, issues: parsed.error.issues }, { status: 422 });
   try {
     await campaignAudienceWhere(parsed.data.audience);
     if (parsed.data.senderId) {
