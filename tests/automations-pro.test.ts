@@ -28,6 +28,20 @@ describe('Phase 7 Pro — Automatisations & Formulaires RGPD', () => {
     expect(formatDelayLabel(12)).toBe('12 h');
   });
 
+  it('persists professional visual email blocks and preheaders in workflow updates', () => {
+    const result = automationUpdateSchema.safeParse({
+      preheader: 'Votre suivi personnalisé',
+      content: [
+        { id: 'brand', type: 'brand', text: 'ASSURIALIS', bgColor: '#0b2a5b', color: '#ffffff' },
+        { id: 'title', type: 'heading', text: 'Bonjour {{prenom}}' },
+        { id: 'copy', type: 'paragraph', text: 'Votre message' },
+        { id: 'cta', type: 'button', text: 'Voir mon offre', url: 'https://assurialis.fr' },
+        { id: 'footer', type: 'footer', text: 'Assurialis · Mentions légales' },
+      ],
+    });
+    expect(result.success).toBe(true);
+  });
+
   it('HTML-escapes untrusted text inside embedded RGPD form snippets', () => {
     const snippet = buildEmbedSnippet('https://assurialis-mail.vercel.app', {
       slug: 'devis-auto',

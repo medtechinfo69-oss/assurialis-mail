@@ -738,6 +738,7 @@ export async function sendQuickSmtpEmail({
   to,
   subject,
   bodyText,
+  htmlBody,
 }: {
   host: string;
   port: number;
@@ -749,6 +750,7 @@ export async function sendQuickSmtpEmail({
   to: string;
   subject: string;
   bodyText: string;
+  htmlBody?: string;
 }) {
   if (!isSafeSmtpHost(host)) throw new Error('Nom d’hôte SMTP non autorisé.');
   const safeName = sanitizeHeaderValue(fromName || 'Assurialis');
@@ -758,7 +760,7 @@ export async function sendQuickSmtpEmail({
     .split(/\n{2,}/)
     .map((block) => `<p style="font-size:15px;line-height:1.65;margin:0 0 14px;color:#17263c">${escapeHtml(block).replace(/\n/g, '<br />')}</p>`)
     .join('');
-  const html = `<!doctype html><html lang="fr"><body style="margin:0;padding:24px;background:#f4f7fb;font-family:Arial,sans-serif;color:#17263c"><table role="presentation" style="max-width:600px;margin:auto;background:#ffffff;border-radius:14px;padding:30px;border:1px solid #e1e9f2;border-top:4px solid #0B2A5B"><tr><td><div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#0FA3B1;margin-bottom:14px">ASSURIALIS</div>${paragraphs}<p style="font-size:12px;color:#6c7d93;border-top:1px solid #edf1f6;padding-top:14px;margin:18px 0 0">${escapeHtml(safeName)} · L’assurance en toute confiance</p></td></tr></table></body></html>`;
+  const html = htmlBody ?? `<!doctype html><html lang="fr"><body style="margin:0;padding:24px;background:#f4f7fb;font-family:Arial,sans-serif;color:#17263c"><table role="presentation" style="max-width:600px;margin:auto;background:#ffffff;border-radius:14px;padding:30px;border:1px solid #e1e9f2;border-top:4px solid #0B2A5B"><tr><td><div style="font-size:12px;font-weight:700;letter-spacing:.12em;color:#0FA3B1;margin-bottom:14px">ASSURIALIS</div>${paragraphs}<p style="font-size:12px;color:#6c7d93;border-top:1px solid #edf1f6;padding-top:14px;margin:18px 0 0">${escapeHtml(safeName)} · L’assurance en toute confiance</p></td></tr></table></body></html>`;
 
   const cleanHost = host.trim().toLowerCase();
   const message = new Message({

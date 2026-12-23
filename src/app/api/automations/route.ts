@@ -67,7 +67,9 @@ export async function POST(request: NextRequest) {
       delayHours: d.delayHours,
       threshold: d.threshold,
       subject: d.subject,
+      preheader: d.preheader,
       bodyText: d.bodyText,
+      content: d.content?.length ? d.content : [{ id: 'legacy-body', type: 'paragraph', text: d.bodyText }],
       listId: d.listId || null,
     },
   });

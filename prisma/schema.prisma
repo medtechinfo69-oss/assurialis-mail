@@ -448,7 +448,9 @@ model AutomationWorkflow {
   delayHours  Int               @default(0)
   threshold   Int               @default(70)
   subject     String            @db.VarChar(255)
+  preheader   String            @default("") @db.VarChar(255)
   bodyText    String            @db.Text
+  content     Json              @default("[]")
   listId      String?
   totalRuns   Int               @default(0)
   lastRunAt   DateTime?

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { decryptSecret } from '@/lib/security';
 import {
@@ -11,6 +12,19 @@ import {
   renderAutomationText,
   type AutomationTrigger,
 } from '@/lib/automations';
+import { campaignContentBlockSchema } from '@/lib/campaign-validation';
+import { renderCampaignEmail } from '@/lib/email/campaign-render';
+
+function renderWorkflowEmail(workflow: { subject: string; preheader?: string | null; bodyText: string; content: Prisma.JsonValue }, contact: { prenom?: string | null; nom?: string | null; email: string }) {
+  const parsed = z.array(campaignContentBlockSchema).max(40).safeParse(workflow.content);
+  const blocks = parsed.success && parsed.data.length
+    ? parsed.data
+    : [{ id: 'legacy-message', type: 'paragraph' as const, text: workflow.bodyText }];
+  return renderCampaignEmail({ subject: workflow.subject, preheader: workflow.preheader ?? '', blocks }, {
+    contact: { prenom: contact.prenom ?? '', nom: contact.nom ?? '', email: contact.email },
+    unsubscribeUrl: '',
+  });
+}
 
 export type ActiveSmtpTransport = {
   host: string;
@@ -194,8 +208,9 @@ export async function executeWorkflowNow({
   if (mode === 'test') {
     const recipient = (testEmail || actorEmail).trim().toLowerCase();
     const sample = { prenom: 'Camille', nom: 'Martin', email: recipient };
+    const rendered = renderWorkflowEmail(workflow, sample);
     const subject = `[TEST] ${renderAutomationText(workflow.subject, sample)}`;
-    const bodyText = renderAutomationText(workflow.bodyText, sample);
+    const bodyText = rendered.text;
     try {
       await sendQuickSmtpEmail({
         host: smtp.host,
@@ -208,6 +223,7 @@ export async function executeWorkflowNow({
         to: recipient,
         subject,
         bodyText,
+        htmlBody: rendered.html,
       });
     } catch (error) {
       throw new Error(formatSmtpError(error));
@@ -273,7 +289,8 @@ export async function executeWorkflowNow({
           replyTo: smtp.replyTo,
           to: contact.email,
           subject: renderAutomationText(workflow.subject, contact),
-          bodyText: renderAutomationText(workflow.bodyText, contact),
+          bodyText: renderWorkflowEmail(workflow, contact).text,
+          htmlBody: renderWorkflowEmail(workflow, contact).html,
           });
         sent += 1;
       } catch (error) {
@@ -337,6 +354,7 @@ export async function dispatchWelcomeAutomationsForContact({
   let sent = 0;
   for (const wf of workflows) {
     try {
+      const rendered = renderWorkflowEmail(wf, { prenom, nom, email });
       await sendQuickSmtpEmail({
         host: smtp.host,
         port: smtp.port,
@@ -347,7 +365,8 @@ export async function dispatchWelcomeAutomationsForContact({
         replyTo: smtp.replyTo,
         to: email,
         subject: renderAutomationText(wf.subject, { prenom, nom, email }),
-        bodyText: renderAutomationText(wf.bodyText, { prenom, nom, email }),
+        bodyText: rendered.text,
+        htmlBody: rendered.html,
       });
       sent += 1;
       await prisma.automationWorkflow.update({

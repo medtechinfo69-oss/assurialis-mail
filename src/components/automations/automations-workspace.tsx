@@ -43,6 +43,8 @@ import {
   type AutomationPreset,
   type AutomationTrigger,
 } from '@/lib/automations';
+import type { EmailTemplateBlock } from '@/lib/email/templates';
+import { renderCampaignPreviewHtml } from '@/lib/email/campaign-render';
 
 type WorkflowItem = {
   id: string;
@@ -53,7 +55,9 @@ type WorkflowItem = {
   delayHours: number;
   threshold: number;
   subject: string;
+  preheader: string;
   bodyText: string;
+  content: EmailTemplateBlock[] | null;
   listId: string | null;
   totalRuns: number;
   lastRunAt: string | null;
@@ -115,7 +119,9 @@ type WorkflowDraft = {
   delayHours: number;
   threshold: number;
   subject: string;
+  preheader: string;
   bodyText: string;
+  content: EmailTemplateBlock[];
   listId: string;
   enabled: boolean;
 };
@@ -140,8 +146,13 @@ const EMPTY_WF: WorkflowDraft = {
   delayHours: 0,
   threshold: 70,
   subject: 'Bienvenue chez Assurialis, {{prenom}}',
+  preheader: 'Votre accompagnement Assurialis commence ici.',
   bodyText:
     'Bonjour {{prenom}},\n\nMerci pour votre confiance. Notre équipe reste à votre écoute pour vous conseiller sur vos garanties auto, habitation et santé.\n\nÀ très bientôt,\nAssurialis — L’assurance en toute confiance.',
+  content: [
+    { id: 'auto-welcome-title', type: 'heading', text: 'Bienvenue chez Assurialis, {{prenom}}' },
+    { id: 'auto-welcome-body', type: 'paragraph', text: 'Bonjour {{prenom}},\n\nMerci pour votre confiance. Notre équipe reste à votre écoute pour vous conseiller sur vos garanties auto, habitation et santé.\n\nÀ très bientôt,\nAssurialis — L’assurance en toute confiance.' },
+  ],
   listId: '',
   enabled: false,
 };
@@ -214,6 +225,7 @@ export function AutomationsWorkspace() {
   // Workflow Editor Modal
   const [wfModalOpen, setWfModalOpen] = useState(false);
   const [wfDraft, setWfDraft] = useState<WorkflowDraft>(EMPTY_WF);
+  const [uploadingImageId, setUploadingImageId] = useState<string | null>(null);
 
   // Audience Preview Modal
   const [previewWf, setPreviewWf] = useState<WorkflowItem | null>(null);
@@ -344,7 +356,9 @@ export function AutomationsWorkspace() {
         delayHours: preset.delayHours,
         threshold: preset.threshold,
         subject: preset.subject,
+        preheader: '',
         bodyText: preset.bodyText,
+        content: [{ id: `preset-${preset.key}`, type: 'paragraph', text: preset.bodyText }],
         listId: '',
         enabled: false,
       });
@@ -363,11 +377,53 @@ export function AutomationsWorkspace() {
       delayHours: wf.delayHours,
       threshold: wf.threshold,
       subject: wf.subject,
+      preheader: wf.preheader ?? '',
       bodyText: wf.bodyText,
+      content: Array.isArray(wf.content) && wf.content.length ? wf.content : [{ id: 'legacy-body', type: 'paragraph', text: wf.bodyText }],
       listId: wf.listId ?? '',
       enabled: wf.enabled,
     });
     setWfModalOpen(true);
+  }
+
+  function updateWorkflowBlock(index: number, patch: Record<string, unknown>) {
+    setWfDraft((current) => {
+      const content = current.content.map((block, blockIndex) => blockIndex === index ? { ...block, ...patch } as EmailTemplateBlock : block);
+      const bodyText = content.map((block) => 'text' in block ? block.text : block.type === 'html' ? block.html.replace(/<[^>]*>/g, ' ') : '').filter(Boolean).join('\n\n');
+      return { ...current, content, bodyText: bodyText || current.bodyText };
+    });
+  }
+
+  function addWorkflowBlock(type: 'heading' | 'paragraph' | 'button' | 'image' | 'divider' | 'brand' | 'footer' | 'html') {
+    const id = `auto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const block: EmailTemplateBlock = type === 'heading' ? { id, type, text: 'Votre titre' }
+      : type === 'paragraph' ? { id, type, text: 'Votre message personnalisé' }
+        : type === 'button' ? { id, type, text: 'En savoir plus', url: 'https://example.com' }
+          : type === 'image' ? { id, type, url: '', alt: '' }
+            : type === 'brand' ? { id, type, text: 'ASSURIALIS' }
+              : type === 'footer' ? { id, type, text: 'Assurialis · L’assurance en toute confiance.' }
+                : type === 'html' ? { id, type, html: '<p>Votre contenu HTML sécurisé</p>' }
+                  : { id, type };
+    setWfDraft((current) => ({ ...current, content: [...current.content, block] }));
+  }
+
+  async function uploadWorkflowImage(index: number, file: File) {
+    const block = wfDraft.content[index];
+    if (!block || block.type !== 'image') return;
+    setUploadingImageId(block.id);
+    try {
+      const form = new FormData();
+      form.append('image', file);
+      const response = await fetch('/api/campaign-assets/upload', { method: 'POST', body: form });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Téléversement de l’image impossible.');
+      updateWorkflowBlock(index, { url: payload.url, alt: payload.alt || file.name });
+      toast.success('Image ajoutée au scénario.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Téléversement impossible.');
+    } finally {
+      setUploadingImageId(null);
+    }
   }
 
   async function saveWorkflow(event: FormEvent) {
@@ -381,7 +437,9 @@ export function AutomationsWorkspace() {
         delayHours: Number(wfDraft.delayHours),
         threshold: Number(wfDraft.threshold),
         subject: wfDraft.subject,
+        preheader: wfDraft.preheader,
         bodyText: wfDraft.bodyText,
+        content: wfDraft.content,
         listId: wfDraft.listId || null,
         enabled: wfDraft.enabled,
       };
@@ -624,10 +682,6 @@ export function AutomationsWorkspace() {
     } finally {
       setSubsLoading(false);
     }
-  }
-
-  function insertVar(token: string) {
-    setWfDraft((p) => ({ ...p, bodyText: `${p.bodyText}${token}` }));
   }
 
   function copyText(value: string, label: string) {
@@ -1245,23 +1299,28 @@ export function AutomationsWorkspace() {
                   </div>
 
                   <div className="form-field">
-                    <label htmlFor="m-wf-body">Message *</label>
+                    <label htmlFor="m-wf-preheader">Pré-en-tête</label>
+                    <input id="m-wf-preheader" maxLength={255} value={wfDraft.preheader} onChange={(e) => setWfDraft((p) => ({ ...p, preheader: e.target.value }))} placeholder="Texte d’aperçu affiché après l’objet" />
+                  </div>
+                  <div className="form-field">
+                    <label>Blocs du message *</label>
                     <div className="auto-var-chips">
-                      <span>Insérer :</span>
-                      {['{{prenom}}', '{{nom}}', '{{email}}'].map((tok) => (
-                        <button key={tok} type="button" onClick={() => insertVar(tok)}>
-                          {tok}
-                        </button>
-                      ))}
+                      <span>Ajouter :</span>
+                      {(['heading', 'paragraph', 'button', 'image', 'divider', 'brand', 'footer', 'html'] as const).map((type) => <button key={type} type="button" onClick={() => addWorkflowBlock(type)}>{type === 'heading' ? 'Titre' : type === 'paragraph' ? 'Texte' : type === 'button' ? 'Bouton' : type === 'image' ? 'Image HTTPS' : type === 'brand' ? 'En-tête de marque' : type === 'footer' ? 'Pied de page' : type === 'html' ? 'HTML sécurisé' : 'Séparateur'}</button>)}
                     </div>
-                    <textarea
-                      id="m-wf-body"
-                      required
-                      rows={6}
-                      style={{ height: 'auto', padding: 11 }}
-                      value={wfDraft.bodyText}
-                      onChange={(e) => setWfDraft((p) => ({ ...p, bodyText: e.target.value }))}
-                    />
+                    <div className="automation-email-blocks">
+                      {wfDraft.content.map((block, index) => <div className="campaign-block-card" key={block.id}>
+                        <div className="campaign-block-card-head"><strong>{block.type === 'heading' ? 'Titre' : block.type === 'paragraph' ? 'Texte' : block.type === 'button' ? 'Bouton' : block.type === 'image' ? 'Image' : block.type === 'brand' ? 'En-tête' : block.type === 'footer' ? 'Pied de page' : block.type === 'html' ? 'HTML sécurisé' : block.type === 'divider' ? 'Séparateur' : block.type}</strong><button type="button" className="button-ghost" aria-label="Supprimer le bloc" onClick={() => setWfDraft((current) => ({ ...current, content: current.content.filter((_, i) => i !== index) }))}><Trash2 size={14} /></button></div>
+                        {block.type === 'html' && <textarea aria-label="Code HTML du bloc" rows={8} maxLength={20000} spellCheck={false} value={block.html} onChange={(e) => updateWorkflowBlock(index, { html: e.target.value })} />}
+                        {'text' in block && <textarea rows={block.type === 'heading' ? 2 : 4} maxLength={block.type === 'heading' ? 600 : block.type === 'paragraph' ? 3000 : block.type === 'footer' ? 1000 : block.type === 'brand' ? 80 : 120} value={block.text} onChange={(e) => updateWorkflowBlock(index, { text: e.target.value })} />}
+                        {(block.type === 'brand' || block.type === 'footer') && <div className="automation-style-controls"><label>Fond <input aria-label="Couleur de fond" type="color" value={block.bgColor ?? (block.type === 'brand' ? '#0b2a5b' : '#edf2f6')} onChange={(e) => updateWorkflowBlock(index, { bgColor: e.target.value })} /></label><label>Texte <input aria-label="Couleur du texte" type="color" value={block.color ?? (block.type === 'brand' ? '#ffffff' : '#728097')} onChange={(e) => updateWorkflowBlock(index, { color: e.target.value })} /></label><label>Alignement <select aria-label="Alignement" value={block.align ?? 'left'} onChange={(e) => updateWorkflowBlock(index, { align: e.target.value })}><option value="left">Gauche</option><option value="center">Centré</option><option value="right">Droite</option></select></label></div>}
+                        {(block.type === 'heading' || block.type === 'paragraph') && <div className="automation-style-controls"><label>Texte <input aria-label="Couleur du texte" type="color" value={block.color ?? (block.type === 'heading' ? '#0b2a5b' : '#42536a')} onChange={(e) => updateWorkflowBlock(index, { color: e.target.value })} /></label><label>Alignement <select aria-label="Alignement" value={block.align ?? 'left'} onChange={(e) => updateWorkflowBlock(index, { align: e.target.value })}><option value="left">Gauche</option><option value="center">Centré</option><option value="right">Droite</option></select></label><label>Taille <input aria-label="Taille de police" type="number" min={block.type === 'heading' ? 16 : 12} max={block.type === 'heading' ? 48 : 32} value={block.fontSize ?? (block.type === 'heading' ? 24 : 16)} onChange={(e) => updateWorkflowBlock(index, { fontSize: Math.min(block.type === 'heading' ? 48 : 32, Math.max(block.type === 'heading' ? 16 : 12, Number(e.target.value))) })} /></label></div>}
+                        {block.type === 'button' && <><input aria-label="Lien du bouton" type="url" placeholder="Lien HTTPS du bouton" value={block.url} onChange={(e) => updateWorkflowBlock(index, { url: e.target.value })} /><div className="automation-style-controls"><label>Fond <input aria-label="Fond du bouton" type="color" value={block.bgColor ?? '#0b2a5b'} onChange={(e) => updateWorkflowBlock(index, { bgColor: e.target.value })} /></label><label>Texte <input aria-label="Texte du bouton" type="color" value={block.textColor ?? '#ffffff'} onChange={(e) => updateWorkflowBlock(index, { textColor: e.target.value })} /></label></div></>}
+                        {block.type === 'image' && <><label className="automation-image-upload">Téléverser une image (JPG, PNG, WebP ou GIF · 2 Mo)<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={uploadingImageId === block.id} onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadWorkflowImage(index, file); e.currentTarget.value = ''; }} /></label>{uploadingImageId === block.id && <small>Envoi de l’image…</small>}<input aria-label="Ou URL HTTPS de l’image" type="url" placeholder="Ou URL HTTPS de l’image" value={block.url} onChange={(e) => updateWorkflowBlock(index, { url: e.target.value })} /><input aria-label="Texte alternatif de l’image" placeholder="Texte alternatif" value={block.alt} onChange={(e) => updateWorkflowBlock(index, { alt: e.target.value })} /><input aria-label="Lien au clic facultatif" type="url" placeholder="Lien au clic (facultatif)" value={block.linkUrl ?? ''} onChange={(e) => updateWorkflowBlock(index, { linkUrl: e.target.value })} /><label className="automation-style-controls">Largeur (%) <input type="number" min={20} max={100} value={block.widthPct ?? 100} onChange={(e) => updateWorkflowBlock(index, { widthPct: Math.min(100, Math.max(20, Number(e.target.value))) })} /></label></>}
+                      </div>)}
+                      {!wfDraft.content.length && <p className="muted-copy">Ajoutez au moins un bloc texte, titre, bouton ou image.</p>}
+                    </div>
+                    <div className="auto-var-chips"><span>Personnaliser :</span>{['{{prenom}}', '{{nom}}', '{{email}}'].map((token) => <button key={token} type="button" onClick={() => setWfDraft((current) => ({ ...current, content: current.content.map((block, i) => i === current.content.length - 1 && 'text' in block ? { ...block, text: `${block.text}${token}` } as EmailTemplateBlock : block) }))}>{token}</button>)}</div>
                   </div>
 
                   <label className="auto-toggle-row">
@@ -1279,27 +1338,12 @@ export function AutomationsWorkspace() {
                   <div className="auto-preview-head">
                     <Eye size={14} /> Aperçu exemple (Camille Martin)
                   </div>
-                  <div className="auto-email-preview">
-                    <div className="auto-email-meta">
-                      <div>
-                        <span>De :</span> {smtp.fromEmail || 'expediteur@assurialis.fr'}
-                      </div>
-                      <div>
-                        <span>Objet :</span> <strong>{renderAutomationText(wfDraft.subject || '—', SAMPLE_PREVIEW)}</strong>
-                      </div>
-                    </div>
-                    <div className="auto-email-body">
-                      <div className="auto-email-brand">ASSURIALIS</div>
-                      {renderAutomationText(wfDraft.bodyText || '', SAMPLE_PREVIEW)
-                        .split(/\n{2,}/)
-                        .map((para, idx) => (
-                          <p key={idx}>{para}</p>
-                        ))}
-                      <div className="auto-email-footer">
-                        Assurialis · L’assurance en toute confiance
-                      </div>
-                    </div>
+                  <div className="auto-email-meta">
+                    <div><span>De :</span> {smtp.fromEmail || 'expediteur@assurialis.fr'}</div>
+                    <div><span>Objet :</span> <strong>{renderAutomationText(wfDraft.subject || '—', SAMPLE_PREVIEW)}</strong></div>
+                    {wfDraft.preheader && <div><span>Aperçu :</span> {renderAutomationText(wfDraft.preheader, SAMPLE_PREVIEW)}</div>}
                   </div>
+                  <iframe title="Aperçu du courriel automatisé" className="automation-email-preview-frame" sandbox="" srcDoc={renderCampaignPreviewHtml({ subject: wfDraft.subject || 'Aperçu', preheader: wfDraft.preheader, blocks: wfDraft.content }, SAMPLE_PREVIEW)} />
                 </div>
               </div>
 

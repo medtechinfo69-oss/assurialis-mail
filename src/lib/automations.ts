@@ -1,4 +1,16 @@
 import { z } from 'zod';
+import { emailTemplateBlockSchema } from '@/lib/email/template-validation';
+
+const automationMetaStyle = { color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), bgColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), linkColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), align: z.enum(['left', 'center', 'right']).optional(), fontSize: z.number().int().min(10).max(32).optional(), padding: z.number().int().min(8).max(48).optional() };
+const automationBrandBlockSchema = z.object({ id: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('brand'), text: z.string().trim().min(1).max(80), ...automationMetaStyle });
+const automationFooterBlockSchema = z.object({ id: z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('footer'), text: z.string().max(1000), ...automationMetaStyle });
+const automationEmailBlockSchema = z.union([emailTemplateBlockSchema, automationBrandBlockSchema, automationFooterBlockSchema]);
+const automationEmailBlocksSchema = z.array(automationEmailBlockSchema).min(1, 'Ajoutez au moins un bloc e-mail.').max(40).superRefine((blocks, context) => {
+  const ids = blocks.map((block) => block.id);
+  if (new Set(ids).size !== ids.length) context.addIssue({ code: 'custom', message: 'Les blocs doivent avoir des identifiants uniques.' });
+  if (blocks.filter((block) => block.type === 'brand').length > 1) context.addIssue({ code: 'custom', message: 'Un seul en-tête de marque est autorisé.' });
+  if (blocks.filter((block) => block.type === 'footer').length > 1) context.addIssue({ code: 'custom', message: 'Un seul pied de page est autorisé.' });
+});
 
 export type AutomationTrigger =
   | 'CONTACT_CREATED'
@@ -159,7 +171,9 @@ export const automationCreateSchema = z.object({
   delayHours: z.coerce.number().int().min(0).max(8760).default(0),
   threshold: z.coerce.number().int().min(0).max(100).default(70),
   subject: z.string().trim().min(2, 'Objet requis (2 caractères min).').max(255),
+  preheader: z.string().trim().max(255).optional().default(''),
   bodyText: z.string().trim().min(5, 'Message requis (5 caractères min).').max(10000),
+  content: automationEmailBlocksSchema.optional(),
   listId: z.string().trim().max(128).nullable().optional(),
 });
 
@@ -172,7 +186,9 @@ export const automationUpdateSchema = z
     delayHours: z.coerce.number().int().min(0).max(8760).optional(),
     threshold: z.coerce.number().int().min(0).max(100).optional(),
     subject: z.string().trim().min(2, 'Objet requis.').max(255).optional(),
+    preheader: z.string().trim().max(255).optional(),
     bodyText: z.string().trim().min(5, 'Message requis.').max(10000).optional(),
+    content: automationEmailBlocksSchema.optional(),
     listId: z.string().trim().max(128).nullable().optional(),
   })
   .strict();
