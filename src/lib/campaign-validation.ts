@@ -26,6 +26,10 @@ const metaStyle = { color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), bgC
 const campaignMetaSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('footer'), text: personalizedText(1000), ...metaStyle });
 const campaignBrandSchema = z.object({ id: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/), type: z.literal('brand'), text: personalizedText(80).min(1), ...metaStyle });
 
+// The worker consumes stored campaign content, which also includes editor-only
+// brand/footer blocks in addition to ordinary email-template blocks.
+export const campaignContentBlockSchema = z.union([emailTemplateBlockSchema, campaignMetaSchema, campaignBrandSchema]);
+
 export const campaignDraftSchema = z.object({
   name: z.string().trim().min(2).max(160),
   subject: headerText(255).min(1),
@@ -35,7 +39,7 @@ export const campaignDraftSchema = z.object({
   templateId: z.string().trim().max(128).nullable().optional(),
   templateName: z.string().trim().max(120).nullable().optional(),
   audience: campaignAudienceSchema,
-  blocks: z.array(z.union([emailTemplateBlockSchema, campaignMetaSchema, campaignBrandSchema])).min(1).max(42),
+  blocks: z.array(campaignContentBlockSchema).min(1).max(42),
 }).superRefine((campaign, context) => {
   if (campaign.senderId && campaign.smtpAccountId) {
     context.addIssue({ code: 'custom', path: ['senderId'], message: 'Choisissez un seul expéditeur (domaine vérifié ou compte SMTP direct).' });

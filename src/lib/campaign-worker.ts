@@ -7,7 +7,7 @@ import { campaignReadiness } from '@/lib/campaign-readiness';
 import { dispatchPendingCampaignJobs, hasQStashConfigured } from '@/lib/campaign-queue';
 import { deriveCampaignToken, getPublicAppOrigin, sha256Hex } from '@/lib/campaign-security';
 import { isDisposableEmail, isValidEmail, normalizeEmail } from '@/lib/contacts';
-import { emailTemplateBlockSchema } from '@/lib/email/template-validation';
+import { campaignContentBlockSchema } from '@/lib/campaign-validation';
 import { sendSmtpCampaignEmail, type CampaignSmtpTransport } from '@/lib/email/send-campaign';
 import { getEnvSmtpTransport } from '@/lib/email/smtp-accounts';
 import { decryptSecret } from '@/lib/security';
@@ -38,7 +38,7 @@ function isEligibleContact(contact: ContactSnapshot) {
 
 function parsedBlocks(value: Prisma.JsonValue | null): EmailTemplateBlock[] {
   if (!Array.isArray(value)) throw new Error('Le contenu de la campagne est invalide.');
-  const parsed = z.array(emailTemplateBlockSchema).min(1).max(40).safeParse(value);
+  const parsed = z.array(campaignContentBlockSchema).min(1).max(42).safeParse(value);
   if (!parsed.success) throw new Error('Le contenu de la campagne n’est plus valide. Modifiez ou recréez le brouillon.');
   if (new Set(parsed.data.map((block) => block.id)).size !== parsed.data.length) {
     throw new Error('Le contenu de la campagne contient des blocs dupliqués. Modifiez ou recréez le brouillon.');

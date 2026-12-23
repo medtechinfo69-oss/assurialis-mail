@@ -5,7 +5,7 @@ vi.mock('@/lib/campaign-audience', () => ({
   campaignAudienceSchema: z.discriminatedUnion('type', [z.object({ type: z.literal('all') }).strict(), z.object({ type: z.literal('list'), listId: z.string() }).strict(), z.object({ type: z.literal('segment'), segmentId: z.string() }).strict()]),
 }));
 
-import { campaignDraftSchema } from '@/lib/campaign-validation';
+import { campaignContentBlockSchema, campaignDraftSchema } from '@/lib/campaign-validation';
 
 const draft = {
   name: 'Test campagne',
@@ -23,6 +23,10 @@ const draft = {
 describe('campaignDraftSchema', () => {
   it('allows newlines in message and footer copy', () => {
     expect(campaignDraftSchema.safeParse(draft).success).toBe(true);
+  });
+
+  it('accepts saved brand and footer blocks in the send worker content schema', () => {
+    expect(campaignContentBlockSchema.array().safeParse(draft.blocks).success).toBe(true);
   });
 
   it('rejects control characters in the subject to prevent header injection', () => {
